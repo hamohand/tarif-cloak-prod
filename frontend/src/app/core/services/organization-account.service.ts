@@ -40,8 +40,8 @@ export interface CollaboratorsResponse {
   collaborators: OrganizationCollaborator[];
 }
 
+/** Invitation d'un collaborateur : le compte est identifié par son email (username = email). */
 export interface InviteCollaboratorRequest {
-  username: string;
   email: string;
   firstName: string;
   lastName: string;

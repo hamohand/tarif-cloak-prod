@@ -1,142 +1,83 @@
-# Configuration des rôles ADMIN et USER dans Keycloak
+# Rôles Keycloak de TCI
 
-Ce document explique comment créer et configurer les rôles ADMIN et USER dans Keycloak pour votre application.
+Keycloak : `https://auth.tarif.enclume-numerique.com`, realm **`hscode-realm`**.
 
-## 1. Créer les rôles dans Keycloak
+## 1. Les rôles applicatifs (realm roles)
 
-### Via l'interface Keycloak
+| Rôle | Attribué par | Signification |
+| --- | --- | --- |
+| `USER` | Backend (inscription, invitation) | Rôle de base de tout compte |
+| `COLLABORATOR` | Backend (inscription, invitation) | Membre d'une organisation. **Un collaborateur appartient à une seule organisation** |
+| `ORGANIZATION` | Backend (inscription publique) | Créateur et **administrateur de son organisation** (collaborateurs, plan, factures, paiements, devis). Son email est l'email unique de l'organisation |
+| `ADMIN` | **Manuellement**, dans la console Keycloak | Administrateur du **site entier** (`/admin/*`) |
+| `DESACTIVE` | Backend | Compte qui n'a **plus d'organisation**. Il peut se connecter mais ne voit que la page « Compte désactivé » |
 
-1. **Connectez-vous à Keycloak Admin Console**
-   - URL : `https://auth.hscode.enclume-numerique.com`
-   - Connectez-vous avec un compte administrateur
+Combinaisons attendues :
 
-2. **Sélectionnez le realm `hscode-realm`**
+- Collaborateur : `USER` + `COLLABORATOR`
+- Propriétaire d'organisation : `USER` + `COLLABORATOR` + `ORGANIZATION`
+- Administrateur : `ADMIN` + `USER` + `COLLABORATOR`
+- Compte orphelin : `USER` + `DESACTIVE`
 
-3. **Créer les rôles au niveau du Realm**
-   - Allez dans **Realm roles** (menu de gauche)
-   - Cliquez sur **Create role**
-   - Créez deux rôles :
-     - **ADMIN** : Rôle pour les administrateurs
-     - **USER** : Rôle pour les utilisateurs standards
+Les constantes Java correspondantes sont dans `backend/src/main/java/com/muhend/backend/config/Roles.java`.
 
-### Via l'API Keycloak (optionnel)
+## 2. Cycle de vie et rôle DESACTIVE
 
-Vous pouvez aussi créer les rôles via l'API Keycloak Admin Client si vous préférez.
+Un compte reçoit `DESACTIVE` (et perd `ORGANIZATION` / `COLLABORATOR`) quand il n'a plus d'organisation :
 
-## 2. Assigner les rôles aux utilisateurs
+- l'ADMIN **supprime l'organisation** : le propriétaire et tous les collaborateurs ;
+- l'organisation **supprime un collaborateur** ;
+- l'ADMIN **retire un utilisateur** d'une organisation et celui-ci n'a plus aucune organisation.
 
-### Via l'interface Keycloak
+Le compte Keycloak **reste activé** et n'est jamais supprimé. Un compte portant `ADMIN` n'est jamais marqué `DESACTIVE`.
 
-1. **Allez dans Users** (menu de gauche)
-2. **Sélectionnez un utilisateur**
-3. **Onglet "Role mapping"**
-4. **Cliquez sur "Assign role"**
-5. **Sélectionnez "Filter by realm roles"**
-6. **Cochez ADMIN ou USER** selon le rôle à assigner
-7. **Cliquez sur "Assign"**
+Un compte `DESACTIVE` est réactivé (`DESACTIVE` retiré, rôles rendus) :
 
-### Assigner le rôle ADMIN à un utilisateur
+- **par invitation** d'une organisation : l'email contient un lien, le compte est rattaché à la confirmation et garde son mot de passe ;
+- **par inscription publique** avec le même email : le compte devient propriétaire de la nouvelle organisation, avec le mot de passe saisi à l'inscription.
 
-- Pour les administrateurs : assignez le rôle **ADMIN**
-- Pour les utilisateurs standards : assignez le rôle **USER**
+Inviter ou inscrire un email dont le compte est **actif dans une autre organisation** est refusé.
 
-## 3. Configurer le client frontend-client
+Une organisation **désactivée** par l'ADMIN (et non supprimée) garde ses membres : seules les recherches sont bloquées, jusqu'à sa réactivation.
 
-### Activer les rôles dans le token
+## 3. Création des rôles
 
-1. **Allez dans Clients** (menu de gauche)
-2. **Sélectionnez `frontend-client`**
-3. **Onglet "Mappers"**
-4. **Vérifiez qu'il existe un mapper pour les rôles du realm**
+- `DESACTIVE` est **créé automatiquement** au démarrage du backend (`KeycloakRoleInitializer`) s'il n'existe pas. Cela nécessite le rôle client `realm-management` → `manage-realm` sur le service account `backend-client`. Sans ce droit, le backend logue une erreur et le rôle doit être créé à la main.
+- Pour créer un rôle manuellement : **Realm roles** → **Create role**.
+- `keycloak/realm-export.json` contient les 5 rôles pour un import neuf.
 
-Si le mapper n'existe pas, créez-en un :
+Droits du service account `backend-client` (**Clients** → `backend-client` → **Service account roles** → client `realm-management`) :
 
-1. **Cliquez sur "Create"**
-2. **Sélectionnez "By configuration" → "Realm roles"**
-3. **Configurez le mapper :**
-   - **Name** : `realm roles`
-   - **Token Claim Name** : `realm_access.roles`
-   - **Add to ID token** : ON
-   - **Add to access token** : ON
-   - **Add to userinfo** : ON
-4. **Cliquez sur "Save"**
+- `manage-users`, `view-users`, `query-users` : création des comptes, attribution et retrait des rôles ;
+- `manage-realm` (facultatif) : création automatique du rôle `DESACTIVE`.
 
-### Activer les rôles du client (optionnel)
+## 4. Donner le rôle ADMIN à un utilisateur
 
-Si vous voulez aussi les rôles au niveau du client :
+1. **Users** → sélectionner l'utilisateur → onglet **Role mapping**
+2. **Assign role** → **Filter by realm roles**
+3. Cocher `ADMIN` (et `USER` + `COLLABORATOR` s'ils manquent) → **Assign**
+4. L'utilisateur doit se déconnecter puis se reconnecter pour obtenir un nouveau token.
 
-1. **Allez dans Clients → `frontend-client`**
-2. **Onglet "Roles"**
-3. **Créez les rôles ADMIN et USER au niveau du client** (si nécessaire)
-4. **Créez un mapper "Client roles"** pour les inclure dans le token
+## 5. Rôles dans le token
 
-## 4. Vérifier la configuration
+Les realm roles doivent être présents dans le token (`realm_access.roles`). Le scope client par défaut `roles` de Keycloak le fait. En cas de doute : **Clients** → `frontend-client` → **Client scopes** → vérifier que `roles` est assigné.
 
-### Tester avec un utilisateur ADMIN
+Côté backend, Spring Security convertit les rôles en `ROLE_<NOM>` : `@PreAuthorize("hasRole('ADMIN')")`, `@PreAuthorize("hasRole('ORGANIZATION')")`.
 
-1. **Connectez-vous avec un utilisateur ayant le rôle ADMIN**
-2. **Appelez l'endpoint** : `GET /api/admin/endpoints`
-3. **Vous devriez recevoir la liste des endpoints**
+Côté frontend :
 
-### Tester avec un utilisateur USER
+- `adminGuard` protège toutes les routes `/admin/*` ;
+- `organizationGuard` protège l'espace organisation ;
+- `collaboratorGuard` et `planRequiredGuard` protègent les recherches ;
+- un compte `DESACTIVE` est redirigé vers `/compte-desactive`.
 
-1. **Connectez-vous avec un utilisateur ayant uniquement le rôle USER**
-2. **Appelez l'endpoint** : `GET /api/admin/endpoints`
-3. **Vous devriez recevoir une erreur 403 (Forbidden)**
+## 6. Accès par rôle (backend)
 
-## 5. Endpoints disponibles
-
-### Endpoint protégé par ADMIN
-
-- **GET `/api/admin/endpoints`** : Liste tous les endpoints du backend
-  - Nécessite le rôle **ADMIN**
-  - Retourne une liste JSON avec tous les endpoints, leurs méthodes HTTP, paramètres, etc.
-
-### Endpoints protégés par USER
-
-Les endpoints suivants sont accessibles aux utilisateurs avec le rôle **USER** ou **ADMIN** :
-- **`/api/recherche/**`** : Endpoints de recherche (sections, chapitres, positions4, positions6)
-  - Nécessite le rôle **USER** ou **ADMIN**
-
-### Endpoints protégés par authentification (par défaut)
-
-Tous les autres endpoints nécessitent une authentification (rôle USER ou ADMIN) :
-- `/api/sections`
-- `/api/chapitres`
-- `/api/positions6dz`
-- etc.
-
-## 6. Structure de la réponse de `/api/admin/endpoints`
-
-```json
-{
-  "total": 15,
-  "endpoints": [
-    {
-      "method": "GET",
-      "path": "/sections",
-      "controller": "SectionController",
-      "methodName": "getAllSections",
-      "parameters": [],
-      "returnType": "Iterable"
-    },
-    {
-      "method": "GET",
-      "path": "/admin/endpoints",
-      "controller": "AdminController",
-      "methodName": "listEndpoints",
-      "parameters": [],
-      "returnType": "ResponseEntity",
-      "requiredRole": "hasRole('ADMIN')"
-    }
-  ]
-}
-```
-
-## Notes importantes
-
-- Les rôles sont extraits du JWT token Keycloak
-- Les rôles peuvent être au niveau du **realm** ou du **client**
-- Spring Security convertit automatiquement les rôles en `ROLE_ADMIN` et `ROLE_USER`
-- L'annotation `@PreAuthorize("hasRole('ADMIN')")` vérifie que l'utilisateur a le rôle ADMIN
-
+| Endpoints | Accès |
+| --- | --- |
+| `/admin/**` | `ADMIN` |
+| `/organization/account/collaborators/**`, `/organization/account/usage-logs` | `ORGANIZATION` |
+| `/invoices/my-invoices/**`, `/payments/**` (checkout, my-payments), `/subscriptions/my-subscriptions/**` | `ORGANIZATION` |
+| `/quote-requests` (POST, `/my-organization`, `/organization/{id}`) | `ORGANIZATION` |
+| `PUT /user/organization/pricing-plan` | `ORGANIZATION` |
+| `/organization/account/status`, `/organization/account/me`, `/user/**`, alertes, recherches | tout compte connecté rattaché à une organisation |

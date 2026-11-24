@@ -135,7 +135,7 @@ public class PaymentController {
      * Crée une session de checkout pour un plan tarifaire (Stripe ou Chargily selon le provider actif).
      */
     @PostMapping("/checkout")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Créer une session de checkout",
             description = "Crée une session de checkout pour souscrire à un plan tarifaire (Stripe ou Chargily selon la configuration).",
@@ -191,7 +191,7 @@ public class PaymentController {
      * Récupère tous les paiements de l'organisation de l'utilisateur connecté.
      */
     @GetMapping("/my-payments")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Récupérer mes paiements",
             description = "Retourne tous les paiements de l'organisation de l'utilisateur connecté.",
@@ -216,7 +216,7 @@ public class PaymentController {
      * Récupère un paiement par son ID (pour l'utilisateur connecté).
      */
     @GetMapping("/my-payments/{id}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Récupérer un de mes paiements",
             description = "Retourne un paiement spécifique de l'organisation de l'utilisateur connecté.",
@@ -247,7 +247,7 @@ public class PaymentController {
      * Récupère le statut d'une session de checkout Stripe (non disponible pour Chargily).
      */
     @GetMapping("/checkout-session/{sessionId}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Récupérer le statut d'une session de checkout",
             description = "Récupère les informations d'une session de checkout Stripe (non disponible pour Chargily).",
@@ -280,7 +280,7 @@ public class PaymentController {
      * Crée une session de checkout pour payer une facture.
      */
     @PostMapping("/invoices/{invoiceId}/checkout")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Payer une facture",
             description = "Crée une session de checkout Stripe pour payer une facture spécifique.",

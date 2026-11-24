@@ -323,4 +323,125 @@ public class KeycloakAdminService {
             throw new RuntimeException("Erreur lors de l'assignation des rôles: " + e.getMessage(), e);
         }
     }
+
+    /**
+     * Retire des realm roles à un utilisateur (les rôles absents sont ignorés).
+     */
+    public void removeRealmRoles(String keycloakUserId, List<String> roleNames) {
+        if (roleNames == null || roleNames.isEmpty()) {
+            return;
+        }
+        try {
+            RealmResource realmResource = keycloak.realm(realm);
+            List<RoleRepresentation> current = realmResource.users().get(keycloakUserId).roles().realmLevel().listAll();
+            List<RoleRepresentation> toRemove = current.stream()
+                    .filter(role -> roleNames.contains(role.getName()))
+                    .collect(Collectors.toList());
+            if (toRemove.isEmpty()) {
+                return;
+            }
+            realmResource.users().get(keycloakUserId).roles().realmLevel().remove(toRemove);
+            logger.info("Rôles {} retirés à l'utilisateur {}", toRemove.stream().map(RoleRepresentation::getName).toList(), keycloakUserId);
+        } catch (Exception e) {
+            logger.error("Erreur lors du retrait des rôles {} à l'utilisateur {}: {}", roleNames, keycloakUserId, e.getMessage(), e);
+            throw new RuntimeException("Erreur lors du retrait des rôles: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Retourne les noms des realm roles directement assignés à l'utilisateur.
+     */
+    public List<String> getRealmRoleNames(String keycloakUserId) {
+        try {
+            return keycloak.realm(realm).users().get(keycloakUserId).roles().realmLevel().listAll().stream()
+                    .map(RoleRepresentation::getName)
+                    .collect(Collectors.toList());
+        } catch (Exception e) {
+            logger.error("Erreur lors de la lecture des rôles de l'utilisateur {}: {}", keycloakUserId, e.getMessage(), e);
+            throw new RuntimeException("Erreur lors de la lecture des rôles: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Recherche exacte d'un utilisateur par email.
+     *
+     * @return l'ID Keycloak ou null si aucun compte n'utilise cet email
+     */
+    public String getUserIdByEmail(String email) {
+        if (email == null || email.isBlank()) {
+            return null;
+        }
+        try {
+            List<UserRepresentation> users = keycloak.realm(realm).users().searchByEmail(email.trim(), true);
+            if (users == null) {
+                return null;
+            }
+            return users.stream()
+                    .filter(user -> user.getEmail() != null && user.getEmail().equalsIgnoreCase(email.trim()))
+                    .map(UserRepresentation::getId)
+                    .findFirst()
+                    .orElse(null);
+        } catch (Exception e) {
+            logger.error("Erreur lors de la recherche de l'utilisateur par email '{}': {}", email, e.getMessage());
+            throw new RuntimeException("Erreur lors de la recherche du compte: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Remplace le mot de passe (non temporaire) d'un utilisateur.
+     */
+    public void resetPassword(String keycloakUserId, String password) {
+        try {
+            CredentialRepresentation credential = new CredentialRepresentation();
+            credential.setTemporary(false);
+            credential.setType(CredentialRepresentation.PASSWORD);
+            credential.setValue(password);
+            keycloak.realm(realm).users().get(keycloakUserId).resetPassword(credential);
+            logger.info("Mot de passe réinitialisé pour l'utilisateur {}", keycloakUserId);
+        } catch (Exception e) {
+            logger.error("Erreur lors de la réinitialisation du mot de passe de {}: {}", keycloakUserId, e.getMessage(), e);
+            throw new RuntimeException("Erreur lors de la réinitialisation du mot de passe: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Met à jour (fusionne) des attributs utilisateur Keycloak.
+     */
+    public void updateUserAttributes(String keycloakUserId, Map<String, List<String>> attributes) {
+        if (attributes == null || attributes.isEmpty()) {
+            return;
+        }
+        try {
+            UsersResource usersResource = keycloak.realm(realm).users();
+            UserRepresentation user = usersResource.get(keycloakUserId).toRepresentation();
+            Map<String, List<String>> merged = user.getAttributes() != null
+                    ? new java.util.HashMap<>(user.getAttributes())
+                    : new java.util.HashMap<>();
+            merged.putAll(attributes);
+            user.setAttributes(merged);
+            usersResource.get(keycloakUserId).update(user);
+        } catch (Exception e) {
+            logger.error("Erreur lors de la mise à jour des attributs de {}: {}", keycloakUserId, e.getMessage(), e);
+            throw new RuntimeException("Erreur lors de la mise à jour du compte: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Crée un realm role s'il n'existe pas encore (idempotent).
+     *
+     * @return true si le rôle a été créé, false s'il existait déjà
+     */
+    public boolean ensureRealmRoleExists(String roleName, String description) {
+        RolesResource rolesResource = keycloak.realm(realm).roles();
+        boolean exists = rolesResource.list().stream().anyMatch(role -> roleName.equals(role.getName()));
+        if (exists) {
+            return false;
+        }
+        RoleRepresentation role = new RoleRepresentation();
+        role.setName(roleName);
+        role.setDescription(description);
+        rolesResource.create(role);
+        logger.info("Realm role {} créé dans le realm {}", roleName, realm);
+        return true;
+    }
 }

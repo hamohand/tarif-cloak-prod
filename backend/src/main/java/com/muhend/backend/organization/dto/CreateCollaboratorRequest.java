@@ -7,14 +7,14 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+/**
+ * Invitation d'un collaborateur. Le compte est identifié par son email
+ * (pour un nouveau compte, le nom d'utilisateur Keycloak = email).
+ */
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
 public class CreateCollaboratorRequest {
-
-    @NotBlank(message = "Le nom d'utilisateur est obligatoire")
-    @Size(min = 3, max = 255, message = "Le nom d'utilisateur doit contenir entre 3 et 255 caractères")
-    private String username;
 
     @NotBlank(message = "L'email utilisateur est obligatoire")
     @Email(message = "Format d'email invalide")

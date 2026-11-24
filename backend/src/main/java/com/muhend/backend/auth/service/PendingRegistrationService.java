@@ -3,10 +3,12 @@ package com.muhend.backend.auth.service;
 import com.muhend.backend.auth.dto.UserRegistrationRequest;
 import com.muhend.backend.auth.model.PendingRegistration;
 import com.muhend.backend.auth.repository.PendingRegistrationRepository;
+import com.muhend.backend.config.Roles;
 import com.muhend.backend.email.service.EmailService;
 import com.muhend.backend.organization.dto.CreateCollaboratorRequest;
 import com.muhend.backend.organization.model.Organization;
 import com.muhend.backend.organization.repository.OrganizationRepository;
+import com.muhend.backend.organization.repository.OrganizationUserRepository;
 import com.muhend.backend.organization.service.CollaboratorService;
 import com.muhend.backend.organization.service.OrganizationService;
 import com.muhend.backend.pricing.service.PricingPlanService;
@@ -37,6 +39,8 @@ public class PendingRegistrationService {
     private final KeycloakAdminService keycloakAdminService;
     private final EmailService emailService;
     private final PricingPlanService pricingPlanService;
+    private final OrganizationUserRepository organizationUserRepository;
+    private final AccountLifecycleService accountLifecycleService;
 
     @Value("${registration.confirmation.token.expiration.hours:24}")
     private int tokenExpirationHours;
@@ -56,7 +60,9 @@ public class PendingRegistrationService {
             CollaboratorService collaboratorService,
             KeycloakAdminService keycloakAdminService,
             EmailService emailService,
-            PricingPlanService pricingPlanService) {
+            PricingPlanService pricingPlanService,
+            OrganizationUserRepository organizationUserRepository,
+            AccountLifecycleService accountLifecycleService) {
         this.pendingRegistrationRepository = pendingRegistrationRepository;
         this.organizationRepository = organizationRepository;
         this.organizationService = organizationService;
@@ -64,10 +70,34 @@ public class PendingRegistrationService {
         this.keycloakAdminService = keycloakAdminService;
         this.emailService = emailService;
         this.pricingPlanService = pricingPlanService;
+        this.organizationUserRepository = organizationUserRepository;
+        this.accountLifecycleService = accountLifecycleService;
+    }
+
+    /**
+     * Retourne l'ID du compte Keycloak utilisant cet email (ou ce nom d'utilisateur), sinon null.
+     */
+    private String findExistingAccountId(String email, String username) {
+        String accountId = keycloakAdminService.getUserIdByEmail(email);
+        if (accountId == null && username != null && !username.isBlank()) {
+            accountId = keycloakAdminService.getUserIdByUsername(username);
+        }
+        return accountId;
+    }
+
+    /**
+     * Un compte existant est réutilisable s'il est DESACTIVE et n'a plus aucune organisation
+     * (ni rattachement, ni organisation possédée).
+     */
+    private boolean isReusableAccount(String keycloakUserId) {
+        return accountLifecycleService.isDeactivated(keycloakUserId)
+                && organizationUserRepository.findByKeycloakUserId(keycloakUserId).isEmpty()
+                && organizationRepository.findByKeycloakUserId(keycloakUserId).isEmpty();
     }
     
     /**
      * Crée une inscription en attente et envoie un email de confirmation.
+     * Si l'email appartient à un compte DESACTIVE, ce compte sera réutilisé (et deviendra propriétaire).
      */
     @Transactional
     public PendingRegistration createPendingRegistration(UserRegistrationRequest request) {
@@ -75,6 +105,12 @@ public class PendingRegistrationService {
         boolean organizationExists = organizationRepository.existsByEmail(request.getOrganizationEmail());
         if (organizationExists) {
             throw new IllegalArgumentException("Une organisation avec cet email existe déjà. Veuillez vous connecter ou contacter l'administrateur.");
+        }
+
+        // Un compte existe déjà avec cet email : seul un compte DESACTIVE (sans organisation) est réutilisable
+        String existingAccountId = findExistingAccountId(request.getOrganizationEmail(), request.getUsername());
+        if (existingAccountId != null && !isReusableAccount(existingAccountId)) {
+            throw new IllegalArgumentException("Un compte existe déjà avec cet email et il est rattaché à une organisation. Veuillez vous connecter.");
         }
         
         // Vérifier si un utilisateur avec cet email est déjà en cours d'inscription (non confirmé et non expiré)
@@ -131,6 +167,7 @@ public class PendingRegistrationService {
         pending.setConfirmationToken(confirmationToken);
         pending.setExpiresAt(LocalDateTime.now().plusHours(tokenExpirationHours));
         pending.setConfirmed(false);
+        pending.setExistingKeycloakUserId(existingAccountId);
         
         log.info("Email utilisateur dans pending avant save: {}", pending.getEmail());
         log.info("Email organisation dans pending avant save: {}", pending.getOrganizationEmail());
@@ -150,6 +187,11 @@ public class PendingRegistrationService {
     
     /**
      * Invite un collaborateur pour une organisation existante.
+     * <ul>
+     *   <li>Email sans compte : un compte sera créé à la confirmation (username = email).</li>
+     *   <li>Email d'un compte DESACTIVE sans organisation : le compte sera réactivé et rattaché.</li>
+     *   <li>Email d'un compte actif (dans une organisation) : refus, un collaborateur n'appartient qu'à une organisation.</li>
+     * </ul>
      */
     @Transactional
     public PendingRegistration inviteCollaborator(String organizationKeycloakUserId,
@@ -157,38 +199,32 @@ public class PendingRegistrationService {
         Organization organization = organizationRepository.findByKeycloakUserId(organizationKeycloakUserId)
                 .orElseThrow(() -> new IllegalArgumentException("Aucune organisation associée à ce compte."));
         
+        String email = request.getEmail().trim().toLowerCase();
         LocalDateTime now = LocalDateTime.now();
-        if (pendingRegistrationRepository.existsByUsernameAndActiveNotConfirmed(request.getUsername(), now)) {
-            throw new IllegalArgumentException("Une invitation en cours existe déjà pour ce nom d'utilisateur.");
-        }
-        if (pendingRegistrationRepository.existsByEmailAndNotConfirmed(request.getEmail(), now)) {
+        if (pendingRegistrationRepository.existsByEmailAndNotConfirmed(email, now)) {
             throw new IllegalArgumentException("Une invitation en cours existe déjà pour cet email.");
         }
         String organizationEmail = organization.getEmail();
-        if (organizationEmail != null && organizationEmail.equalsIgnoreCase(request.getEmail())) {
+        if (organizationEmail != null && organizationEmail.equalsIgnoreCase(email)) {
             throw new IllegalArgumentException("L'email du collaborateur doit être différent de celui de l'organisation.");
+        }
+        
+        String existingAccountId = findExistingAccountId(email, email);
+        if (existingAccountId != null && !isReusableAccount(existingAccountId)) {
+            throw new IllegalArgumentException(
+                    "Cet email est déjà associé à un compte rattaché à une organisation. Un collaborateur ne peut appartenir qu'à une seule organisation.");
         }
         
         String confirmationToken = generateConfirmationToken();
         String temporaryPassword = generateTemporaryPassword();
         
-        // Vérifier si l'utilisateur existe déjà dans Keycloak et le désactiver si besoin
-        String existingUserId = keycloakAdminService.getUserIdByUsername(request.getUsername());
-        if (existingUserId != null) {
-            try {
-                keycloakAdminService.disableUser(existingUserId);
-                log.info("Utilisateur {} existant désactivé dans Keycloak avant réinvitation", request.getUsername());
-            } catch (Exception e) {
-                log.warn("Impossible de désactiver l'utilisateur existant {}: {}", request.getUsername(), e.getMessage());
-            }
-        }
-        
         PendingRegistration pending = new PendingRegistration();
-        pending.setUsername(request.getUsername());
-        pending.setEmail(request.getEmail());
+        pending.setUsername(email);
+        pending.setEmail(email);
         pending.setFirstName(request.getFirstName());
         pending.setLastName(request.getLastName());
-        pending.setPassword(temporaryPassword);
+        pending.setPassword(temporaryPassword); // inutilisé pour un compte existant (mot de passe conservé)
+        pending.setExistingKeycloakUserId(existingAccountId);
         pending.setOrganizationName(organization.getName());
         pending.setOrganizationEmail(organization.getEmail());
         pending.setOrganizationAddress(organization.getAddress() != null ? organization.getAddress() : "");
@@ -289,8 +325,13 @@ public class PendingRegistrationService {
     
     /**
      * Crée une organisation et un utilisateur.
+     * Si l'inscription porte sur un compte DESACTIVE existant, ce compte est réutilisé.
      */
     private void createOrganizationAndUser(PendingRegistration pending) {
+        if (pending.getExistingKeycloakUserId() != null) {
+            createOrganizationForExistingAccount(pending);
+            return;
+        }
         try {
             log.info("=== Création du compte organisation ===");
             jakarta.ws.rs.core.Response orgResponse = keycloakAdminService.createUser(
@@ -302,7 +343,7 @@ public class PendingRegistrationService {
                     true,
                     true,
                     null,  // Pas d'action requise - l'utilisateur peut utiliser le mot de passe envoyé par email
-                    java.util.Map.of("account_type", java.util.List.of("ORGANIZATION"))
+                    java.util.Map.of("account_type", java.util.List.of(Roles.ORGANIZATION))
             );
 
             int orgStatus = orgResponse.getStatus();
@@ -314,9 +355,9 @@ public class PendingRegistrationService {
                 }
                 orgResponse.close();
             } else if (orgStatus == jakarta.ws.rs.core.Response.Status.CONFLICT.getStatusCode()) {
-                log.warn("Compte Keycloak organisation déjà existant pour {}", pending.getOrganizationEmail());
                 orgResponse.close();
-                organizationKeycloakUserId = keycloakAdminService.getUserIdByUsername(pending.getOrganizationEmail());
+                throw new IllegalStateException("Un compte existe déjà avec l'email " + pending.getOrganizationEmail()
+                        + " et il est rattaché à une organisation.");
             } else {
                 String errorBody = orgResponse.hasEntity() ? orgResponse.readEntity(String.class) : "N/A";
                 orgResponse.close();
@@ -329,52 +370,86 @@ public class PendingRegistrationService {
             }
             log.info("Compte Keycloak organisation créé/retourné: {}", organizationKeycloakUserId);
 
-            // Assigner les rôles organisation à l'utilisateur (ORGANIZATION, USER, COLLABORATOR)
-            // Les utilisateurs ORGANISATION ont aussi le rôle COLLABORATOR pour accéder aux fonctionnalités collaborateur
-            keycloakAdminService.assignRealmRoles(organizationKeycloakUserId, java.util.List.of("ORGANIZATION", "USER", "COLLABORATOR"));
+            // Rôles du créateur de l'organisation : ORGANIZATION + USER + COLLABORATOR
+            keycloakAdminService.assignRealmRoles(organizationKeycloakUserId, Roles.ORGANIZATION_OWNER_ROLES);
 
-            // Créer l'organisation dans l'application
-            com.muhend.backend.organization.dto.CreateOrganizationRequest orgRequest =
-                    new com.muhend.backend.organization.dto.CreateOrganizationRequest();
-            orgRequest.setName(pending.getOrganizationName());
-            orgRequest.setEmail(pending.getOrganizationEmail());
-            orgRequest.setAddress(pending.getOrganizationAddress() != null ? pending.getOrganizationAddress().trim() : "");
-            if (pending.getOrganizationActivityDomain() != null && !pending.getOrganizationActivityDomain().trim().isEmpty()) {
-                orgRequest.setActivityDomain(pending.getOrganizationActivityDomain().trim());
-            }
-            orgRequest.setCountry(pending.getOrganizationCountry());
-            orgRequest.setPhone(pending.getOrganizationPhone());
-            orgRequest.setOrganizationPassword(pending.getOrganizationPassword());
-            orgRequest.setKeycloakUserId(organizationKeycloakUserId);
-            orgRequest.setPricingPlanId(pending.getPricingPlanId());
-            if (pending.getMarketVersion() != null && !pending.getMarketVersion().trim().isEmpty()) {
-                orgRequest.setMarketVersion(pending.getMarketVersion().trim());
-            }
-
-            var organizationDto = organizationService.createOrganization(orgRequest);
-            log.info("Organisation créée: id={}, name={}", organizationDto.getId(), organizationDto.getName());
-
-            // Associer le compte organisation à l'entité Organisation (pour les quotas/reporting)
-            collaboratorService.addUserToOrganization(organizationDto.getId(), organizationKeycloakUserId);
-            log.info("Compte organisation {} associé à l'organisation {}", organizationKeycloakUserId, organizationDto.getId());
+            createOrganizationRecord(pending, organizationKeycloakUserId);
 
         } catch (Exception e) {
             log.error("Erreur lors de la création de l'organisation: {}", e.getMessage(), e);
             throw new RuntimeException("Erreur lors de la création: " + e.getMessage(), e);
         }
     }
+
+    /**
+     * Inscription publique avec l'email d'un compte DESACTIVE : le compte devient propriétaire
+     * de la nouvelle organisation, avec le mot de passe saisi à l'inscription.
+     */
+    private void createOrganizationForExistingAccount(PendingRegistration pending) {
+        String accountId = pending.getExistingKeycloakUserId();
+        try {
+            if (!isReusableAccount(accountId)) {
+                throw new IllegalStateException("Ce compte a été rattaché à une organisation entre-temps.");
+            }
+            log.info("=== Réactivation du compte {} comme propriétaire d'une nouvelle organisation ===", accountId);
+
+            createOrganizationRecord(pending, accountId);
+
+            keycloakAdminService.resetPassword(accountId, pending.getOrganizationPassword());
+            keycloakAdminService.updateUserAttributes(accountId, java.util.Map.of(
+                    "account_type", java.util.List.of(Roles.ORGANIZATION),
+                    "organization_email", java.util.List.of(pending.getOrganizationEmail())));
+            accountLifecycleService.reactivate(accountId, true);
+        } catch (Exception e) {
+            log.error("Erreur lors de la réactivation du compte {}: {}", accountId, e.getMessage(), e);
+            throw new RuntimeException("Erreur lors de la création: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Crée l'organisation en base et y rattache le compte propriétaire.
+     */
+    private Long createOrganizationRecord(PendingRegistration pending, String ownerKeycloakUserId) {
+        com.muhend.backend.organization.dto.CreateOrganizationRequest orgRequest =
+                new com.muhend.backend.organization.dto.CreateOrganizationRequest();
+        orgRequest.setName(pending.getOrganizationName());
+        orgRequest.setEmail(pending.getOrganizationEmail());
+        orgRequest.setAddress(pending.getOrganizationAddress() != null ? pending.getOrganizationAddress().trim() : "");
+        if (pending.getOrganizationActivityDomain() != null && !pending.getOrganizationActivityDomain().trim().isEmpty()) {
+            orgRequest.setActivityDomain(pending.getOrganizationActivityDomain().trim());
+        }
+        orgRequest.setCountry(pending.getOrganizationCountry());
+        orgRequest.setPhone(pending.getOrganizationPhone());
+        orgRequest.setOrganizationPassword(pending.getOrganizationPassword());
+        orgRequest.setKeycloakUserId(ownerKeycloakUserId);
+        orgRequest.setPricingPlanId(pending.getPricingPlanId());
+        if (pending.getMarketVersion() != null && !pending.getMarketVersion().trim().isEmpty()) {
+            orgRequest.setMarketVersion(pending.getMarketVersion().trim());
+        }
+
+        var organizationDto = organizationService.createOrganization(orgRequest);
+        log.info("Organisation créée: id={}, name={}", organizationDto.getId(), organizationDto.getName());
+
+        // Associer le compte propriétaire à l'entité Organisation (pour les quotas/reporting)
+        collaboratorService.addUserToOrganization(organizationDto.getId(), ownerKeycloakUserId);
+        log.info("Compte organisation {} associé à l'organisation {}", ownerKeycloakUserId, organizationDto.getId());
+        return organizationDto.getId();
+    }
     
     /**
      * Crée un utilisateur et l'associe à une organisation existante.
+     * Si l'invitation porte sur un compte DESACTIVE existant, ce compte est réactivé (mot de passe conservé).
      */
     private void createUserAndAssociateToOrganization(PendingRegistration pending, Long organizationId) {
+        if (pending.getExistingKeycloakUserId() != null) {
+            reactivateAccountAsCollaborator(pending, organizationId);
+            return;
+        }
         try {
             // 1. Créer l'utilisateur dans Keycloak
             log.info("=== Création utilisateur pour organisation existante ===");
             log.info("Email utilisateur depuis PendingRegistration: {}", pending.getEmail());
             log.info("Email organisation depuis PendingRegistration: {}", pending.getOrganizationEmail());
-            
-            log.info("Email utilisateur dans keycloakRequest: {}", pending.getEmail());
             
             jakarta.ws.rs.core.Response response = keycloakAdminService.createUser(
                     pending.getUsername(),
@@ -386,7 +461,7 @@ public class PendingRegistrationService {
                     false,
                     null,  // Pas d'action requise - l'utilisateur peut utiliser le mot de passe envoyé par email
                     java.util.Map.of(
-                            "account_type", java.util.List.of("COLLABORATOR"),
+                            "account_type", java.util.List.of(Roles.COLLABORATOR),
                             "organization_email", java.util.List.of(pending.getOrganizationEmail())
                     )
             );
@@ -399,9 +474,9 @@ public class PendingRegistrationService {
                 }
                 response.close();
             } else if (status == jakarta.ws.rs.core.Response.Status.CONFLICT.getStatusCode()) {
-                log.warn("Utilisateur Keycloak déjà existant pour {}", pending.getUsername());
                 response.close();
-                keycloakUserId = keycloakAdminService.getUserIdByUsername(pending.getUsername());
+                throw new IllegalStateException("Un compte existe déjà avec l'email " + pending.getEmail()
+                        + " et il est rattaché à une organisation.");
             } else {
                 String errorBody = response.hasEntity() ? response.readEntity(String.class) : "N/A";
                 response.close();
@@ -415,7 +490,7 @@ public class PendingRegistrationService {
             
             log.info("Utilisateur Keycloak créé: {}", keycloakUserId);
 
-            keycloakAdminService.assignRealmRoles(keycloakUserId, java.util.List.of("COLLABORATOR", "USER"));
+            keycloakAdminService.assignRealmRoles(keycloakUserId, Roles.COLLABORATOR_ROLES);
             
             // 3. Associer l'utilisateur à l'organisation existante
             collaboratorService.addUserToOrganization(organizationId, keycloakUserId);
@@ -424,6 +499,29 @@ public class PendingRegistrationService {
         } catch (Exception e) {
             log.error("Erreur lors de la création de l'utilisateur et de l'association: {}", e.getMessage(), e);
             throw new RuntimeException("Erreur lors de la création: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Invitation d'un compte DESACTIVE : rattachement à l'organisation et réactivation (mot de passe conservé).
+     */
+    private void reactivateAccountAsCollaborator(PendingRegistration pending, Long organizationId) {
+        String accountId = pending.getExistingKeycloakUserId();
+        try {
+            if (!isReusableAccount(accountId)) {
+                throw new IllegalStateException("Ce compte a été rattaché à une organisation entre-temps.");
+            }
+            log.info("=== Réactivation du compte {} comme collaborateur de l'organisation {} ===", accountId, organizationId);
+
+            collaboratorService.addUserToOrganization(organizationId, accountId);
+
+            keycloakAdminService.updateUserAttributes(accountId, java.util.Map.of(
+                    "account_type", java.util.List.of(Roles.COLLABORATOR),
+                    "organization_email", java.util.List.of(pending.getOrganizationEmail())));
+            accountLifecycleService.reactivate(accountId, false);
+        } catch (Exception e) {
+            log.error("Erreur lors de la réactivation du compte {}: {}", accountId, e.getMessage(), e);
+            throw new RuntimeException("Erreur lors de la réactivation: " + e.getMessage(), e);
         }
     }
     
@@ -499,6 +597,15 @@ public class PendingRegistrationService {
         try {
             log.info("Envoi d'une invitation collaborateur pour l'organisation {} ({})", organization.getName(), organization.getEmail());
             String confirmationUrl = frontendUrl + "/auth/confirm-registration?token=" + pending.getConfirmationToken();
+            if (pending.getExistingKeycloakUserId() != null) {
+                emailService.sendAccountReactivationInvitationEmail(
+                        pending.getEmail(),
+                        pending.getFirstName(),
+                        organization.getName(),
+                        confirmationUrl
+                );
+                return;
+            }
             emailService.sendCollaboratorInvitationEmail(
                     pending.getEmail(),
                     pending.getFirstName(),

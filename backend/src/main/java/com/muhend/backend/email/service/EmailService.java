@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
+import org.springframework.web.util.HtmlUtils;
 import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.Context;
 
@@ -338,6 +339,50 @@ public class EmailService {
         } catch (Exception e) {
             log.error("Erreur inattendue lors de l'envoi de l'invitation collaborateur à {}: {}", collaboratorEmail, e.getMessage(), e);
             throw new RuntimeException("Erreur lors de l'envoi de l'invitation collaborateur", e);
+        }
+    }
+
+    /**
+     * Invitation d'un compte existant (rôle DESACTIVE) à rejoindre une organisation.
+     * Le compte est réactivé à la confirmation ; l'utilisateur garde son mot de passe habituel.
+     */
+    public void sendAccountReactivationInvitationEmail(
+            String toEmail,
+            String firstName,
+            String organizationName,
+            String confirmationUrl) {
+        try {
+            MimeMessage message = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
+
+            String from = fromEmail != null ? fromEmail : "noreply@enclume-numerique.com";
+            String fromNameValue = fromName != null ? fromName : "Enclume Numérique";
+            String orgName = organizationName != null ? organizationName : "une organisation";
+
+            helper.setFrom(from, fromNameValue);
+            helper.setTo(toEmail);
+            helper.setSubject("Invitation à rejoindre " + orgName);
+
+            String name = (firstName != null && !firstName.isBlank()) ? firstName : "";
+            String html = "<div style='font-family:sans-serif;max-width:520px;margin:auto;padding:2rem;'>"
+                + "<h2 style='color:#0f172a;'>Invitation à rejoindre " + HtmlUtils.htmlEscape(orgName) + "</h2>"
+                + "<p>Bonjour <strong>" + HtmlUtils.htmlEscape(name) + "</strong>,</p>"
+                + "<p>L'organisation <strong>" + HtmlUtils.htmlEscape(orgName) + "</strong> vous invite à rejoindre son espace.</p>"
+                + "<p>Votre compte existant sera réactivé : vous vous connecterez avec <strong>votre adresse email "
+                + "et votre mot de passe habituel</strong>.</p>"
+                + "<p style='text-align:center;margin:2rem 0;'><a href='" + HtmlUtils.htmlEscape(confirmationUrl) + "' "
+                + "style='background:#f59e0b;color:#0f172a;padding:.8rem 1.6rem;border-radius:6px;text-decoration:none;font-weight:bold;'>"
+                + "Accepter l'invitation</a></p>"
+                + "<p style='color:#64748b;font-size:.9rem;'>Mot de passe oublié ? Utilisez « Mot de passe oublié » sur la page de connexion.</p>"
+                + "<p style='color:#64748b;font-size:.9rem;'>Si vous n'attendiez pas cette invitation, ignorez cet email.</p>"
+                + "</div>";
+
+            helper.setText(html, true);
+            mailSender.send(message);
+            log.info("Invitation de réactivation envoyée à {} pour l'organisation {}", toEmail, orgName);
+        } catch (Exception e) {
+            log.error("Erreur lors de l'envoi de l'invitation de réactivation à {}: {}", toEmail, e.getMessage(), e);
+            throw new RuntimeException("Erreur lors de l'envoi de l'invitation", e);
         }
     }
 

@@ -66,11 +66,6 @@ import { Observable } from 'rxjs';
           <div class="card-body">
             <form [formGroup]="inviteForm" (ngSubmit)="invite()" class="form-grid">
               <div class="form-group">
-                <label for="username">Nom d'utilisateur *</label>
-                <input id="username" type="text" formControlName="username" [class.error]="isInvalid('username')">
-                <p class="error-message" *ngIf="isInvalid('username')">{{ getError('username') }}</p>
-              </div>
-              <div class="form-group">
                 <label for="email">Email *</label>
                 <input
                   id="email"
@@ -588,7 +583,6 @@ export class OrganizationAccountComponent implements OnInit {
   collaborators: OrganizationCollaborator[] = [];
 
   inviteForm: FormGroup = this.fb.group({
-    username: ['', [Validators.required, Validators.minLength(3)]],
     email: ['', [Validators.required, Validators.email]],
     firstName: ['', [Validators.required, Validators.minLength(2)]],
     lastName: ['', [Validators.required, Validators.minLength(2)]],
@@ -739,7 +733,7 @@ export class OrganizationAccountComponent implements OnInit {
   }
 
   deleteCollaborator(keycloakUserId: string): void {
-    if (!confirm('Êtes-vous sûr de vouloir supprimer ce collaborateur ? Cette action est irréversible.')) {
+    if (!confirm('Êtes-vous sûr de vouloir supprimer ce collaborateur ?\n\nIl perdra l\'accès à votre organisation. Son compte sera conservé (désactivé) et pourra être réactivé par une autre organisation.')) {
       return;
     }
     this.deleting = keycloakUserId;

@@ -1,9 +1,12 @@
 package com.muhend.backend.admin.service;
 
 import com.muhend.backend.alert.repository.QuotaAlertRepository;
+import com.muhend.backend.auth.repository.PendingRegistrationRepository;
+import com.muhend.backend.auth.service.AccountLifecycleService;
 import com.muhend.backend.invoice.repository.InvoiceItemRepository;
 import com.muhend.backend.invoice.repository.InvoiceRepository;
 import com.muhend.backend.organization.model.Organization;
+import com.muhend.backend.organization.model.OrganizationUser;
 import com.muhend.backend.organization.repository.OrganizationRepository;
 import com.muhend.backend.organization.repository.OrganizationUserRepository;
 import com.muhend.backend.payment.repository.PaymentRepository;
@@ -15,8 +18,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Service pour supprimer définitivement une organisation et tous ses éléments associés
@@ -36,6 +44,8 @@ public class OrganizationDeletionService {
     private final PaymentRepository paymentRepository;
     private final SubscriptionRepository subscriptionRepository;
     private final PricingPlanRepository pricingPlanRepository;
+    private final PendingRegistrationRepository pendingRegistrationRepository;
+    private final AccountLifecycleService accountLifecycleService;
     
     public OrganizationDeletionService(
             OrganizationRepository organizationRepository,
@@ -47,7 +57,9 @@ public class OrganizationDeletionService {
             InvoiceItemRepository invoiceItemRepository,
             PaymentRepository paymentRepository,
             SubscriptionRepository subscriptionRepository,
-            PricingPlanRepository pricingPlanRepository) {
+            PricingPlanRepository pricingPlanRepository,
+            PendingRegistrationRepository pendingRegistrationRepository,
+            AccountLifecycleService accountLifecycleService) {
         this.organizationRepository = organizationRepository;
         this.usageLogRepository = usageLogRepository;
         this.quotaAlertRepository = quotaAlertRepository;
@@ -58,6 +70,8 @@ public class OrganizationDeletionService {
         this.paymentRepository = paymentRepository;
         this.subscriptionRepository = subscriptionRepository;
         this.pricingPlanRepository = pricingPlanRepository;
+        this.pendingRegistrationRepository = pendingRegistrationRepository;
+        this.accountLifecycleService = accountLifecycleService;
     }
     
     /**
@@ -91,6 +105,16 @@ public class OrganizationDeletionService {
         DeletionResult result = new DeletionResult();
         result.setOrganizationName(organizationName);
         result.setOrganizationId(organizationId);
+
+        // Comptes qui deviendront orphelins : propriétaire + collaborateurs (avant suppression des liens)
+        Set<String> orphanAccountIds = new LinkedHashSet<>();
+        if (organization.getKeycloakUserId() != null) {
+            orphanAccountIds.add(organization.getKeycloakUserId());
+        }
+        organizationUserRepository.findByOrganizationId(organizationId).stream()
+            .map(OrganizationUser::getKeycloakUserId)
+            .forEach(orphanAccountIds::add);
+        String organizationEmail = organization.getEmail();
         
         try {
             // 1. Supprimer les InvoiceItems (liés aux invoices de l'organisation)
@@ -159,6 +183,12 @@ public class OrganizationDeletionService {
             // 9. Supprimer l'organisation elle-même
             organizationRepository.delete(organization);
             logger.info("  ✓ Organisation {} supprimée avec succès", organization.getName());
+
+            // 10. Supprimer les invitations non confirmées de cette organisation
+            if (organizationEmail != null) {
+                int deletedInvitations = pendingRegistrationRepository.deleteUnconfirmedByOrganizationEmail(organizationEmail);
+                logger.info("  - {} invitations en attente supprimées", deletedInvitations);
+            }
             
             result.setSuccess(true);
             logger.info("=== SUPPRESSION TERMINÉE AVEC SUCCÈS ===");
@@ -170,8 +200,40 @@ public class OrganizationDeletionService {
             result.setErrorMessage(e.getMessage());
             throw new RuntimeException("Erreur lors de la suppression de l'organisation: " + e.getMessage(), e);
         }
+
+        // 11. Comptes orphelins -> rôle DESACTIVE, uniquement une fois la suppression validée en base
+        runAfterCommit(() -> deactivateOrphanAccounts(orphanAccountIds, result));
         
         return result;
+    }
+
+    private void runAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
+    }
+
+    private void deactivateOrphanAccounts(Set<String> accountIds, DeletionResult result) {
+        for (String accountId : accountIds) {
+            try {
+                if (accountLifecycleService.markAsDeactivated(accountId)) {
+                    result.getDeactivatedAccounts().add(accountId);
+                }
+            } catch (Exception e) {
+                logger.error("Compte {} non marqué DESACTIVE après suppression de l'organisation {}: {}",
+                    accountId, result.getOrganizationId(), e.getMessage());
+                result.getAccountsNotDeactivated().add(accountId);
+            }
+        }
+        logger.info("Organisation {} : {} compte(s) marqué(s) DESACTIVE, {} échec(s)",
+            result.getOrganizationId(), result.getDeactivatedAccounts().size(), result.getAccountsNotDeactivated().size());
     }
     
     /**
@@ -182,6 +244,8 @@ public class OrganizationDeletionService {
         private String organizationName;
         private boolean success;
         private String errorMessage;
+        private final List<String> deactivatedAccounts = new ArrayList<>();
+        private final List<String> accountsNotDeactivated = new ArrayList<>();
         private long deletedInvoiceItems = 0;
         private long deletedInvoices = 0;
         private long deletedPayments = 0;
@@ -193,6 +257,16 @@ public class OrganizationDeletionService {
         
         public Long getOrganizationId() {
             return organizationId;
+        }
+
+        /** Comptes marqués DESACTIVE (propriétaire et collaborateurs, hors ADMIN). */
+        public List<String> getDeactivatedAccounts() {
+            return deactivatedAccounts;
+        }
+
+        /** Comptes dont le passage en DESACTIVE a échoué (à traiter manuellement). */
+        public List<String> getAccountsNotDeactivated() {
+            return accountsNotDeactivated;
         }
         
         public void setOrganizationId(Long organizationId) {

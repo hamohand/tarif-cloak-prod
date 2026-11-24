@@ -1,5 +1,6 @@
 package com.muhend.backend.organization.service;
 
+import com.muhend.backend.auth.service.AccountLifecycleService;
 import com.muhend.backend.auth.service.KeycloakAdminService;
 import com.muhend.backend.organization.dto.OrganizationUserDto;
 import com.muhend.backend.organization.dto.OrganizationMapper;
@@ -24,19 +25,23 @@ public class CollaboratorService {
     private final OrganizationUserRepository organizationUserRepository;
     private final KeycloakAdminService keycloakAdminService;
     private final OrganizationMapper organizationMapper;
+    private final AccountLifecycleService accountLifecycleService;
 
     public CollaboratorService(OrganizationRepository organizationRepository,
                                OrganizationUserRepository organizationUserRepository,
                                KeycloakAdminService keycloakAdminService,
-                               OrganizationMapper organizationMapper) {
+                               OrganizationMapper organizationMapper,
+                               AccountLifecycleService accountLifecycleService) {
         this.organizationRepository = organizationRepository;
         this.organizationUserRepository = organizationUserRepository;
         this.keycloakAdminService = keycloakAdminService;
         this.organizationMapper = organizationMapper;
+        this.accountLifecycleService = accountLifecycleService;
     }
 
     /**
      * Ajoute un utilisateur à une organisation.
+     * Règle : un compte n'appartient qu'à une seule organisation.
      */
     @Transactional
     public OrganizationUserDto addUserToOrganization(Long organizationId, String keycloakUserId) {
@@ -46,6 +51,13 @@ public class CollaboratorService {
 
         if (organizationUserRepository.existsByOrganizationIdAndKeycloakUserId(organizationId, keycloakUserId)) {
             throw new IllegalArgumentException("L'utilisateur est déjà membre de cette organisation");
+        }
+
+        boolean memberElsewhere = organizationUserRepository.findByKeycloakUserId(keycloakUserId).stream()
+                .anyMatch(ou -> ou.getOrganization() != null && !organizationId.equals(ou.getOrganization().getId()));
+        if (memberElsewhere) {
+            throw new IllegalArgumentException(
+                    "Ce compte est déjà rattaché à une autre organisation. Un collaborateur ne peut appartenir qu'à une seule organisation.");
         }
 
         OrganizationUser organizationUser = new OrganizationUser();
@@ -60,7 +72,9 @@ public class CollaboratorService {
     }
 
     /**
-     * Retire un utilisateur d'une organisation.
+     * Retire un utilisateur d'une organisation (action ADMIN).
+     * Si le compte n'a plus aucune organisation (ni rattachement, ni organisation possédée),
+     * il est marqué DESACTIVE.
      */
     @Transactional
     public void removeUserFromOrganization(Long organizationId, String keycloakUserId) {
@@ -70,6 +84,16 @@ public class CollaboratorService {
 
         organizationUserRepository.deleteByOrganizationIdAndKeycloakUserId(organizationId, keycloakUserId);
         log.info("Utilisateur {} retiré de l'organisation {}", keycloakUserId, organizationId);
+
+        boolean stillMember = !organizationUserRepository.findByKeycloakUserId(keycloakUserId).isEmpty();
+        boolean owner = organizationRepository.findByKeycloakUserId(keycloakUserId).isPresent();
+        if (!stillMember && !owner) {
+            try {
+                accountLifecycleService.markAsDeactivated(keycloakUserId);
+            } catch (Exception e) {
+                log.warn("Compte {} retiré mais non marqué DESACTIVE: {}", keycloakUserId, e.getMessage());
+            }
+        }
     }
 
     /**
@@ -125,7 +149,8 @@ public class CollaboratorService {
     }
 
     /**
-     * Supprime un collaborateur (retire de l'organisation et désactive son compte Keycloak).
+     * Supprime un collaborateur : retire le rattachement et marque le compte DESACTIVE
+     * (le compte Keycloak reste actif et pourra être réactivé par une autre organisation).
      */
     @Transactional
     public void deleteCollaborator(Long organizationId, String keycloakUserId) {
@@ -144,10 +169,10 @@ public class CollaboratorService {
         log.info("Collaborateur {} retiré de l'organisation {}", keycloakUserId, organizationId);
 
         try {
-            keycloakAdminService.disableUser(keycloakUserId);
-            log.info("Compte Keycloak {} désactivé après suppression de l'organisation", keycloakUserId);
+            accountLifecycleService.markAsDeactivated(keycloakUserId);
         } catch (Exception e) {
-            log.warn("Erreur lors de la désactivation du compte Keycloak {}: {}", keycloakUserId, e.getMessage());
+            log.error("Erreur lors du passage en DESACTIVE du compte {}: {}", keycloakUserId, e.getMessage(), e);
+            throw new RuntimeException("Erreur lors de la suppression du collaborateur: " + e.getMessage(), e);
         }
     }
 

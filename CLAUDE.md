@@ -115,12 +115,12 @@ Organization
 | Entité | Champs clés |
 |---|---|
 | `Organization` | name, email, marketVersion, keycloakUserId, monthlyQuota, pricingPlanId, monthlyPlanStartDate, monthlyPlanEndDate, trialRenewCount, enabled |
-| `OrganizationUser` | keycloakUserId, organizationId (clé composite unique) |
+| `OrganizationUser` | keycloakUserId, organizationId (clé composite unique) — un compte n'appartient qu'à une organisation |
 | `PricingPlan` | name, marketVersion, pricePerMonth, monthlyQuota, isCustom, organizationId |
 | `UsageLog` | keycloakUserId, organizationId, endpoint, searchTerm, tokensUsed, costUsd |
 | `Invoice` | organizationId, pricingPlanId |
 | `Position10Dz` / `Position6Dz` | code, description (données HS, readonly) |
-| `PendingRegistration` | email, activityDomain, otp (inscription en attente) |
+| `PendingRegistration` | email, activityDomain, otp, existingKeycloakUserId (invitation/inscription d'un compte DESACTIVE) |
 
 ## Structure des packages backend
 
@@ -218,23 +218,29 @@ Quand `BETA_MODE=true` :
 
 ## Keycloak
 
-**Realm :** `hscode-realm` — fichier exporté : `keycloak/realm-export.json`
+**URL :** `https://auth.tarif.enclume-numerique.com` — **Realm :** `hscode-realm` — fichier exporté : `keycloak/realm-export.json`
 
-**Rôles applicatifs :**
+**Rôles applicatifs** (constantes dans `backend/.../config/Roles.java`, détail dans [KEYCLOAK_ROLES_SETUP.md](KEYCLOAK_ROLES_SETUP.md)) :
 
 | Rôle | Droits |
 |---|---|
-| `ADMIN` | Accès complet, interface admin |
-| `ORGANIZATION` | Compte organisation, peut inviter des collaborateurs |
-| `COLLABORATOR` | Membre d'une organisation, accès restreint |
-| `USER` | Rôle de base |
+| `USER` + `COLLABORATOR` | Tout compte rattaché à une organisation. **Un collaborateur appartient à une seule organisation** |
+| `ORGANIZATION` | Créateur et administrateur de son organisation (son email = email unique de l'organisation) : collaborateurs, plan, factures, paiements, devis |
+| `ADMIN` | Administration du site entier (`/admin/*`), attribué manuellement (+ USER + COLLABORATOR) |
+| `DESACTIVE` | Compte sans organisation (organisation supprimée ou collaborateur retiré). Compte Keycloak actif, page `/compte-desactive` uniquement |
+
+**Cycle de vie (`AccountLifecycleService`) :**
+- `markAsDeactivated` : retire ORGANIZATION/COLLABORATOR, ajoute DESACTIVE (jamais sur un ADMIN). Appelé par `OrganizationDeletionService` (après commit, propriétaire + collaborateurs), `CollaboratorService.deleteCollaborator` et `removeUserFromOrganization` (si plus aucune organisation).
+- `reactivate` : retire DESACTIVE, rend les rôles. Appelé à la confirmation d'une invitation (`PendingRegistration.existingKeycloakUserId`, mot de passe conservé) ou d'une inscription publique avec l'email d'un compte DESACTIVE (nouveau mot de passe, devient propriétaire).
+- Invitation ou inscription d'un email dont le compte est actif dans une organisation → refus.
+- Le rôle `DESACTIVE` est créé au démarrage par `KeycloakRoleInitializer` s'il manque.
+
+**Guards frontend :** `adminGuard` (routes `/admin/*`), `organizationGuard`, `collaboratorGuard`, `planRequiredGuard` ; un compte DESACTIVE est redirigé vers `/compte-desactive`.
 
 **Configuration Spring Boot :**
 - Validation tokens : `issuer-uri: ${KEYCLOAK_EXTERNAL_URL}/realms/${KEYCLOAK_REALM}`
 - Clés publiques : `jwk-set-uri: ${KEYCLOAK_INTERNAL_URL}/realms/.../certs`
 - Clients Keycloak déclarés : `frontend-client`, `backend-client`
-
-**Ne jamais modifier** la configuration du realm (flows, scopes, clients) sans vérifier l'impact sur staging et prod (Keycloak est partagé).
 
 ## Swagger / OpenAPI
 
@@ -314,8 +320,9 @@ Dans la table `position10_dz`, les lignes avec `code=''` sont des **titres de ca
 ### Guards
 
 - `authGuard` — authentification requise
-- `collaboratorGuard` — compte org ou collaborateur requis
-- `organizationGuard` — compte org uniquement
+- `adminGuard` — rôle ADMIN requis (routes `/admin/*`)
+- `collaboratorGuard` — compte org ou collaborateur requis (DESACTIVE → `/compte-desactive`)
+- `organizationGuard` — compte org uniquement (DESACTIVE → `/compte-desactive`)
 - `planRequiredGuard` — vérifie `canMakeRequests` ; redirige vers `/access-expired` (betaMode) ou `/choose-plan` (!betaMode) si bloqué. Appliqué sur `recherche`, `dashboard`, `alerts`.
 
 ### Compteur de crédits (sidebar)

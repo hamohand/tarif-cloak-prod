@@ -163,7 +163,7 @@ public class OrganizationAccountController {
     }
 
     @GetMapping("/collaborators")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Lister les collaborateurs",
             description = "Retourne la liste des collaborateurs de l'organisation liée au compte connecté.",
@@ -191,7 +191,7 @@ public class OrganizationAccountController {
     }
 
     @PostMapping("/collaborators")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Inviter un collaborateur",
             description = "Crée une invitation pour un collaborateur. Un email de confirmation est envoyé au collaborateur pour valider son compte.",
@@ -221,7 +221,7 @@ public class OrganizationAccountController {
     }
 
     @PutMapping("/collaborators/{keycloakUserId}/disable")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Désactiver un collaborateur",
             description = "Désactive le compte Keycloak d'un collaborateur de l'organisation.",
@@ -248,7 +248,7 @@ public class OrganizationAccountController {
     }
 
     @PutMapping("/collaborators/{keycloakUserId}/enable")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Activer un collaborateur",
             description = "Active le compte Keycloak d'un collaborateur de l'organisation.",
@@ -275,10 +275,10 @@ public class OrganizationAccountController {
     }
 
     @DeleteMapping("/collaborators/{keycloakUserId}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Supprimer un collaborateur",
-            description = "Retire un collaborateur de l'organisation et supprime son compte Keycloak.",
+            description = "Retire un collaborateur de l'organisation. Son compte est conservé avec le rôle DESACTIVE (réactivable par une autre organisation).",
             security = @SecurityRequirement(name = "bearerAuth")
     )
     public ResponseEntity<Map<String, Object>> deleteCollaborator(@PathVariable String keycloakUserId) {
@@ -305,7 +305,7 @@ public class OrganizationAccountController {
     }
 
     @GetMapping("/usage-logs")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Récupérer toutes les requêtes de l'organisation",
             description = "Retourne la liste de toutes les requêtes effectuées par les collaborateurs de l'organisation, " +

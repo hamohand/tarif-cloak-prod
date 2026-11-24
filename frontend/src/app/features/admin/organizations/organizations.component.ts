@@ -1203,7 +1203,7 @@ export class OrganizationsComponent implements OnInit {
   }
 
   removeUser(organizationId: number, keycloakUserId: string) {
-    if (!confirm(`Êtes-vous sûr de vouloir retirer l'utilisateur ${keycloakUserId} de cette organisation ?`)) {
+    if (!confirm(`Êtes-vous sûr de vouloir retirer l'utilisateur ${keycloakUserId} de cette organisation ?\n\nS'il n'appartient plus à aucune organisation, son compte passera en DESACTIVE (réactivable par une invitation ou une inscription).`)) {
       return;
     }
 

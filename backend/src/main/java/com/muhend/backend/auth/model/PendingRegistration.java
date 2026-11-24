@@ -83,6 +83,13 @@ public class PendingRegistration {
     @Column(name = "otp_expires_at")
     private LocalDateTime otpExpiresAt;
 
+    /**
+     * Renseigné lorsqu'une organisation invite un compte Keycloak existant marqué DESACTIVE :
+     * à la confirmation, ce compte est réactivé et rattaché (pas de création de compte).
+     */
+    @Column(name = "existing_keycloak_user_id", length = 255)
+    private String existingKeycloakUserId;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
     

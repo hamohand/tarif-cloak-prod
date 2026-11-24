@@ -133,7 +133,7 @@ public class QuoteRequestController {
     }
     
     @GetMapping("/organization/{organizationId}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
         summary = "Récupérer les demandes de devis d'une organisation",
         description = "Retourne toutes les demandes de devis d'une organisation spécifique. L'utilisateur doit être membre de cette organisation.",
@@ -164,7 +164,7 @@ public class QuoteRequestController {
     }
     
     @GetMapping("/my-organization")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
         summary = "Récupérer mes demandes de devis",
         description = "Retourne toutes les demandes de devis de l'organisation de l'utilisateur connecté.",

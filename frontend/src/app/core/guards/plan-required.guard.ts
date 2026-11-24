@@ -22,6 +22,11 @@ export const planRequiredGuard: CanActivateFn = () => {
     return of(true); // authGuard gère la redirection vers login
   }
 
+  // Compte sans organisation (rôle DESACTIVE) : page dédiée
+  if (authService.hasRole('DESACTIVE') && !authService.hasRole('ADMIN')) {
+    return of(router.createUrlTree(['/compte-desactive']));
+  }
+
   return combineLatest([
     authService.isOrganizationAccount().pipe(take(1)),
     authService.isCollaboratorAccount().pipe(take(1))

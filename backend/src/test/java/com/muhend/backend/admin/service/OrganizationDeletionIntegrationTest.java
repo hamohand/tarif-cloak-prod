@@ -1,6 +1,7 @@
 package com.muhend.backend.admin.service;
 
 import com.muhend.backend.BaseIntegrationTest;
+import com.muhend.backend.auth.service.AccountLifecycleService;
 import com.muhend.backend.invoice.model.Invoice;
 import com.muhend.backend.invoice.repository.InvoiceRepository;
 import com.muhend.backend.organization.model.Organization;
@@ -17,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 
 import org.springframework.context.annotation.Import;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 /**
  * Test d'intégration automatisé pour vérifier que le "Feature" de suppression 
@@ -25,6 +27,9 @@ import org.springframework.context.annotation.Import;
  */
 @Import(OrganizationDeletionService.class)
 public class OrganizationDeletionIntegrationTest extends BaseIntegrationTest {
+
+    @MockitoBean
+    private AccountLifecycleService accountLifecycleService;
 
     @Autowired
     private OrganizationDeletionService organizationDeletionService;

@@ -8,6 +8,11 @@ export const collaboratorGuard: CanActivateFn = () => {
   const router = inject(Router);
   const accountContextService = inject(AccountContextService);
 
+  // Compte sans organisation (rôle DESACTIVE) : page dédiée
+  if (authService.hasRole('DESACTIVE') && !authService.hasRole('ADMIN')) {
+    return router.createUrlTree(['/compte-desactive']);
+  }
+
   // Vérification 1 : lecture synchrone des rôles depuis le JWT (sessionStorage)
   if (
     authService.hasRole('ORGANIZATION') ||

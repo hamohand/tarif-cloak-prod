@@ -81,6 +81,46 @@
         "clientRole": false,
         "containerId": "62881d26-93ca-413c-aca9-a3ff8487ca0a",
         "attributes": {}
+      },
+      {
+        "name": "USER",
+        "description": "Role de base de tout compte",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "62881d26-93ca-413c-aca9-a3ff8487ca0a",
+        "attributes": {}
+      },
+      {
+        "name": "COLLABORATOR",
+        "description": "Membre d'une organisation (une seule)",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "62881d26-93ca-413c-aca9-a3ff8487ca0a",
+        "attributes": {}
+      },
+      {
+        "name": "ORGANIZATION",
+        "description": "Createur et administrateur de son organisation",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "62881d26-93ca-413c-aca9-a3ff8487ca0a",
+        "attributes": {}
+      },
+      {
+        "name": "ADMIN",
+        "description": "Administrateur du site",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "62881d26-93ca-413c-aca9-a3ff8487ca0a",
+        "attributes": {}
+      },
+      {
+        "name": "DESACTIVE",
+        "description": "Compte sans organisation (organisation supprimee ou collaborateur retire), reactivable",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "62881d26-93ca-413c-aca9-a3ff8487ca0a",
+        "attributes": {}
       }
     ],
     "client": {

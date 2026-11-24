@@ -62,7 +62,7 @@ public class InvoiceController {
      * Récupère toutes les factures de l'utilisateur connecté (basées sur son organisation).
      */
     @GetMapping("/my-invoices")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Récupérer mes factures",
             description = "Retourne toutes les factures de l'organisation de l'utilisateur connecté. " +
@@ -90,7 +90,7 @@ public class InvoiceController {
      * Marque automatiquement la facture comme consultée.
      */
     @GetMapping("/my-invoices/{id}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Récupérer une de mes factures",
             description = "Retourne une facture spécifique de l'organisation de l'utilisateur connecté et la marque comme consultée. " +
@@ -127,7 +127,7 @@ public class InvoiceController {
      * Compte les nouvelles factures non consultées de l'utilisateur connecté.
      */
     @GetMapping("/my-invoices/new-count")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Compter les nouvelles factures",
             description = "Retourne le nombre de nouvelles factures non consultées de l'organisation de l'utilisateur connecté. " +
@@ -154,7 +154,7 @@ public class InvoiceController {
      * Compte les factures en retard (OVERDUE) de l'utilisateur connecté.
      */
     @GetMapping("/my-invoices/overdue-count")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Compter les factures en retard",
             description = "Retourne le nombre de factures en retard (OVERDUE) de l'organisation de l'utilisateur connecté. " +
@@ -181,7 +181,7 @@ public class InvoiceController {
      * Marque une facture comme consultée (pour l'utilisateur connecté).
      */
     @PutMapping("/my-invoices/{id}/mark-viewed")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Marquer une facture comme consultée",
             description = "Marque une facture comme consultée. Nécessite que la facture appartienne à l'organisation de l'utilisateur connecté. " +
@@ -336,7 +336,7 @@ public class InvoiceController {
      * Télécharge le PDF d'une facture (pour l'utilisateur connecté).
      */
     @GetMapping("/my-invoices/{id}/pdf")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Télécharger le PDF d'une de mes factures",
             description = "Télécharge le PDF d'une facture de l'organisation de l'utilisateur connecté. " +

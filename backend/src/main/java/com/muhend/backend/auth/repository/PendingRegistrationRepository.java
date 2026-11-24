@@ -40,5 +40,12 @@ public interface PendingRegistrationRepository extends JpaRepository<PendingRegi
     boolean existsByEmail(String email);
     
     boolean existsByOrganizationEmail(String organizationEmail);
+
+    /**
+     * Supprime les inscriptions/invitations non confirmées liées à une organisation (par son email).
+     */
+    @Modifying
+    @Query("DELETE FROM PendingRegistration pr WHERE pr.organizationEmail = :organizationEmail AND (pr.confirmed IS NULL OR pr.confirmed = false)")
+    int deleteUnconfirmedByOrganizationEmail(@Param("organizationEmail") String organizationEmail);
 }
 

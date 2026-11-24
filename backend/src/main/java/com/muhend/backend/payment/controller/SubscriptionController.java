@@ -55,7 +55,7 @@ public class SubscriptionController {
      * Récupère tous les abonnements de l'organisation de l'utilisateur connecté.
      */
     @GetMapping("/my-subscriptions")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Récupérer mes abonnements",
             description = "Retourne tous les abonnements de l'organisation de l'utilisateur connecté.",
@@ -80,7 +80,7 @@ public class SubscriptionController {
      * Récupère l'abonnement actif de l'organisation de l'utilisateur connecté.
      */
     @GetMapping("/my-subscriptions/active")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Récupérer mon abonnement actif",
             description = "Retourne l'abonnement actif de l'organisation de l'utilisateur connecté.",
@@ -109,7 +109,7 @@ public class SubscriptionController {
      * Récupère un abonnement par son ID (pour l'utilisateur connecté).
      */
     @GetMapping("/my-subscriptions/{id}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Récupérer un de mes abonnements",
             description = "Retourne un abonnement spécifique de l'organisation de l'utilisateur connecté.",
@@ -140,7 +140,7 @@ public class SubscriptionController {
      * Annule un abonnement.
      */
     @PostMapping("/my-subscriptions/{id}/cancel")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Annuler un abonnement",
             description = "Annule un abonnement de l'organisation de l'utilisateur connecté. " +
