@@ -8,6 +8,8 @@ import { PricingPlanService, PricingPlan } from '../../core/services/pricing-pla
 import { NotificationService } from '../../core/services/notification.service';
 import { OrganizationAccountService, OrganizationUsageLog } from '../../core/services/organization-account.service';
 import { CurrencyService } from '../../core/services/currency.service';
+import { EditionService } from '../../core/services/edition.service';
+import { LicenseApiService, LicenseStatus } from '../../core/services/license-api.service';
 import { PaymentService, PaymentProvidersStatus } from '../../core/services/payment.service';
 import { Chart, ChartConfiguration, registerables } from 'chart.js';
 import { take } from 'rxjs/operators';
@@ -59,7 +61,9 @@ Chart.register(...registerables);
               </p>
             }
             <div class="renewal-actions">
-              @if (isBetaMode) {
+              @if (isLocalMode()) {
+                <a routerLink="/organization/account" class="btn btn-renew">Gérer ma licence locale</a>
+              } @else if (isBetaMode) {
                 <a href="https://wa.me/33622563841" target="_blank" class="btn btn-renew">
                   💬 Nous Contacter (Plus de crédits)
                 </a>
@@ -87,11 +91,39 @@ Chart.register(...registerables);
         }
       </div>
 
-      <!-- Plan tarifaire -->
+      <!-- Plan tarifaire / Licence locale -->
       @if (organization) {
         <div class="pricing-plan-card">
-          <h3>💳 Plan Tarifaire</h3>
-          @if (loadingPlans) {
+          <h3>{{ isLocalMode() ? '🗝️ Licence Locale & Quota' : '💳 Plan Tarifaire' }}</h3>
+          @if (isLocalMode()) {
+            <div class="current-plan">
+              <div class="plan-info">
+                <p><strong>Plan :</strong> {{ licenseStatus?.planName ?? 'Local On-Premise' }}</p>
+                <p><strong>État :</strong> {{ licenseStatus?.valid ? 'Active' : (licenseStatus?.state || 'Vérification...') }}</p>
+                @if (licenseStatus?.totalQuota != null) {
+                  <p>
+                    <strong>Pack de crédits IA :</strong>
+                    {{ licenseStatus!.creditsUsed ?? 0 | number }} / {{ licenseStatus!.totalQuota | number }} crédits utilisés
+                    (reste <strong>{{ licenseStatus!.creditsRemaining ?? 0 | number }}</strong>)
+                  </p>
+                } @else if (licenseStatus?.monthlyQuota != null) {
+                  <p>
+                    <strong>Quota mensuel :</strong>
+                    {{ licenseStatus!.creditsUsed ?? 0 | number }} / {{ licenseStatus!.monthlyQuota | number }} crédits/mois
+                    (reste <strong>{{ licenseStatus!.creditsRemaining ?? 0 | number }}</strong>)
+                  </p>
+                } @else {
+                  <p><strong>Quota :</strong> {{ organization.monthlyQuota != null ? (organization.monthlyQuota | number) + ' crédits/mois' : 'Illimité' }}</p>
+                }
+                @if (licenseStatus?.expiresAt) {
+                  <p><strong>Expiration licence :</strong> {{ formatRenewalDate(licenseStatus!.expiresAt!) }}</p>
+                }
+              </div>
+              <p class="beta-plan-note">
+                Édition locale ({{ aiProviderLabel() }}) — <a routerLink="/organization/account">Activer ou renouveler la clé de licence</a>
+              </p>
+            </div>
+          } @else if (loadingPlans) {
             <p>Chargement...</p>
           } @else if (isBetaMode) {
             <!-- Mode beta : affichage fixe du plan Invité, aucune option de changement -->
@@ -443,8 +475,14 @@ export class OrganizationStatsComponent implements OnInit {
   private notificationService = inject(NotificationService);
   private organizationAccountService = inject(OrganizationAccountService);
   private currencyService = inject(CurrencyService);
+  private editionService = inject(EditionService);
+  private licenseApiService = inject(LicenseApiService);
   private paymentService = inject(PaymentService);
   private router = inject(Router);
+
+  isLocalMode = () => this.editionService.isLocalMode();
+  aiProviderLabel = () => this.editionService.aiProviderLabel();
+  licenseStatus: LicenseStatus | null = null;
 
   providersStatus: PaymentProvidersStatus = { chargilyConfigured: true, stripeConfigured: false };
 
@@ -477,6 +515,12 @@ export class OrganizationStatsComponent implements OnInit {
   private quotaChart: Chart | null = null;
 
   ngOnInit() {
+    if (this.isLocalMode()) {
+      this.licenseApiService.getStatus().subscribe({
+        next: (status) => { this.licenseStatus = status; },
+        error: () => {}
+      });
+    }
     // Précharger la devise pour qu'elle soit disponible immédiatement
     this.currencySymbol$.pipe(take(1)).subscribe({
       next: (symbol) => {
@@ -581,6 +625,11 @@ export class OrganizationStatsComponent implements OnInit {
   }
 
   loadPricingPlans() {
+    if (this.isLocalMode()) {
+      this.loadingPlans = false;
+      this.pricingPlans = [];
+      return;
+    }
     this.loadingPlans = true;
     const organizationId = this.organization?.id;
     // Convertir null en undefined pour correspondre au type attendu
@@ -918,6 +967,9 @@ export class OrganizationStatsComponent implements OnInit {
   }
 
   isQuotaExhausted(): boolean {
+    if (this.isLocalMode()) {
+      return this.licenseStatus?.quotaExhausted === true;
+    }
     if (!this.quota || this.quota.isUnlimited) return false;
     return (this.quota.remaining ?? 1) <= 0;
   }

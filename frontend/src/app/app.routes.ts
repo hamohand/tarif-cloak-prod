@@ -28,14 +28,16 @@ import { collaboratorGuard } from './core/guards/collaborator.guard';
 import { organizationGuard } from './core/guards/organization.guard';
 import { planRequiredGuard } from './core/guards/plan-required.guard';
 import { adminGuard } from './core/guards/admin.guard';
+import { localRequireAuthGuard } from './core/guards/local-require-auth.guard';
+import { saasOnlyGuard } from './core/guards/saas-only.guard';
 import { AccountDisabledComponent } from './features/account-disabled/account-disabled.component';
 import { ChoosePlanComponent } from './features/choose-plan/choose-plan.component';
 import { AccessExpiredComponent } from './features/access-expired/access-expired.component';
 import { HelpComponent } from './features/help/help.component';
 
 export const routes: Routes = [
-  { path: '', component: HomeComponent },
-  { path: 'pricing', component: PricingPlansComponent },
+  { path: '', component: HomeComponent, canActivate: [localRequireAuthGuard] },
+  { path: 'pricing', component: PricingPlansComponent, canActivate: [saasOnlyGuard] },
   {
     path: 'auth',
     children: AUTH_ROUTES
@@ -43,7 +45,7 @@ export const routes: Routes = [
   {
     path: 'choose-plan',
     component: ChoosePlanComponent,
-    canActivate: [authGuard]
+    canActivate: [saasOnlyGuard, authGuard]
   },
   {
     path: 'access-expired',
@@ -56,12 +58,14 @@ export const routes: Routes = [
   },
   {
     path: 'aide',
-    component: HelpComponent
+    component: HelpComponent,
+    canActivate: [localRequireAuthGuard]
   },
   {
     path: 'recherche',
     children: TARIF_ROUTES,
-    component: TarifComponent
+    component: TarifComponent,
+    canActivate: [localRequireAuthGuard]
   },
   {
     path: 'dashboard',
@@ -71,7 +75,7 @@ export const routes: Routes = [
   {
     path: 'alerts',
     component: AlertsComponent,
-    canActivate: [authGuard, collaboratorGuard, planRequiredGuard]
+    canActivate: [saasOnlyGuard, authGuard, collaboratorGuard, planRequiredGuard]
   },
   {
     path: 'organization/account',
@@ -86,47 +90,47 @@ export const routes: Routes = [
   {
     path: 'organization/invoices',
     component: InvoicesComponent,
-    canActivate: [authGuard, organizationGuard]
+    canActivate: [saasOnlyGuard, authGuard, organizationGuard]
   },
   {
     path: 'organization/invoices/:id',
     component: InvoiceDetailComponent,
-    canActivate: [authGuard, organizationGuard]
+    canActivate: [saasOnlyGuard, authGuard, organizationGuard]
   },
   {
     path: 'organization/quote-requests',
     component: QuoteRequestsComponent,
-    canActivate: [authGuard, organizationGuard]
+    canActivate: [saasOnlyGuard, authGuard, organizationGuard]
   },
   {
     path: 'admin/stats',
     component: StatsComponent,
-    canActivate: [authGuard, adminGuard]
+    canActivate: [saasOnlyGuard, authGuard, adminGuard]
   },
   {
     path: 'admin/organizations',
     component: OrganizationsComponent,
-    canActivate: [authGuard, adminGuard]
+    canActivate: [saasOnlyGuard, authGuard, adminGuard]
   },
   {
     path: 'admin/invoices',
     component: InvoicesAdminComponent,
-    canActivate: [authGuard, adminGuard]
+    canActivate: [saasOnlyGuard, authGuard, adminGuard]
   },
   {
     path: 'admin/invoices/:id',
     component: InvoiceDetailAdminComponent,
-    canActivate: [authGuard, adminGuard]
+    canActivate: [saasOnlyGuard, authGuard, adminGuard]
   },
   {
     path: 'admin/quote-requests',
     component: QuoteRequestsAdminComponent,
-    canActivate: [authGuard, adminGuard]
+    canActivate: [saasOnlyGuard, authGuard, adminGuard]
   },
   {
     path: 'admin/pending-registrations',
     component: PendingRegistrationsComponent,
-    canActivate: [authGuard, adminGuard]
+    canActivate: [saasOnlyGuard, authGuard, adminGuard]
   },
   { path: '**', redirectTo: '' }
 ];

@@ -1,12 +1,16 @@
 // features/auth/login/login.component.ts
 import { Component, inject, OnInit } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../../core/services/auth.service';
+import { EditionService } from '../../../core/services/edition.service';
 import { Router } from '@angular/router';
 import { OAuthService } from 'angular-oauth2-oidc';
 
 @Component({
   selector: 'app-login',
   standalone: true,
+  imports: [CommonModule, FormsModule],
   template: `
     <div class="login-container">
       <div class="login-background">
@@ -21,7 +25,9 @@ import { OAuthService } from 'angular-oauth2-oidc';
             <div class="logo-icon">🔐</div>
           </div>
           <h1>Bienvenue</h1>
-          <p class="subtitle">Connectez-vous pour accéder à votre espace</p>
+          <p class="subtitle">
+            {{ isLocalAuth ? 'Connexion locale à votre poste TCI' : 'Connectez-vous pour accéder à votre espace' }}
+          </p>
         </div>
 
         @if (errorMessage) {
@@ -31,38 +37,86 @@ import { OAuthService } from 'angular-oauth2-oidc';
           </div>
         }
 
-        <div class="login-actions">
-          <button 
-            (click)="login()" 
-            class="login-button"
-            [disabled]="isLoading || !isReady"
-            [class.loading]="isLoading">
-            @if (isLoading) {
-              <span class="button-content">
-                <span class="spinner"></span>
-                <span>Connexion en cours...</span>
-              </span>
-            } @else {
-              <span class="button-content">
-                <span class="button-icon">🚀</span>
-                <span>Se connecter</span>
-              </span>
-            }
-          </button>
-        </div>
+        @if (isLocalAuth) {
+          <form (ngSubmit)="submitLocalLogin()" class="local-login-form">
+            <div class="local-field">
+              <label for="identifier">Email ou identifiant</label>
+              <input
+                id="identifier"
+                name="identifier"
+                type="text"
+                [(ngModel)]="identifier"
+                autocomplete="username"
+                placeholder="admin@local.dz"
+                required
+                [disabled]="isLoading" />
+            </div>
 
-        <div class="login-footer">
-          <div class="divider">
-            <span>ou</span>
+            <div class="local-field">
+              <label for="password">Mot de passe</label>
+              <input
+                id="password"
+                name="password"
+                type="password"
+                [(ngModel)]="password"
+                autocomplete="current-password"
+                placeholder="••••••••"
+                required
+                [disabled]="isLoading" />
+            </div>
+
+            <button
+              type="submit"
+              class="login-button"
+              [disabled]="isLoading"
+              [class.loading]="isLoading">
+              @if (isLoading) {
+                <span class="button-content">
+                  <span class="spinner"></span>
+                  <span>Connexion en cours...</span>
+                </span>
+              } @else {
+                <span class="button-content">
+                  <span class="button-icon">🔓</span>
+                  <span>Se connecter</span>
+                </span>
+              }
+            </button>
+          </form>
+        } @else {
+          <div class="login-actions">
+            <button 
+              (click)="login()" 
+              class="login-button"
+              [disabled]="isLoading || !isReady"
+              [class.loading]="isLoading">
+              @if (isLoading) {
+                <span class="button-content">
+                  <span class="spinner"></span>
+                  <span>Connexion en cours...</span>
+                </span>
+              } @else {
+                <span class="button-content">
+                  <span class="button-icon">🚀</span>
+                  <span>Se connecter</span>
+                </span>
+              }
+            </button>
           </div>
-          <p class="footer-text">Pas encore de compte ?</p>
-          <button
-            (click)="goToRegister()"
-            class="register-button">
-            <span>Créer un compte</span>
-            <span class="arrow">→</span>
-          </button>
-        </div>
+
+          <div class="login-footer">
+            <div class="divider">
+              <span>ou</span>
+            </div>
+            <p class="footer-text">Pas encore de compte ?</p>
+            <button
+              (click)="goToRegister()"
+              class="register-button">
+              <span>Créer un compte</span>
+              <span class="arrow">→</span>
+            </button>
+          </div>
+        }
       </div>
     </div>
   `,
@@ -382,22 +436,103 @@ import { OAuthService } from 'angular-oauth2-oidc';
         padding: 1rem 1.5rem;
       }
     }
+
+    .local-login-form {
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+      text-align: left;
+      margin-top: 1rem;
+    }
+
+    .local-field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+    }
+
+    .local-field label {
+      font-size: 0.88rem;
+      font-weight: 600;
+      color: var(--ink, #1E293B);
+    }
+
+    .local-field input {
+      padding: 0.78rem 0.95rem;
+      border-radius: 12px;
+      border: 1px solid rgba(100, 116, 139, 0.35);
+      background: rgba(255, 255, 255, 0.88);
+      font-size: 0.96rem;
+      outline: none;
+    }
+
+    .local-field input:focus {
+      border-color: #4F46E5;
+      box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.15);
+    }
   `]
 })
 export class LoginComponent implements OnInit {
   private authService = inject(AuthService);
+  private editionService = inject(EditionService);
   private oauthService = inject(OAuthService);
   private router = inject(Router);
   
   isLoading = false;
   isReady = false;
   errorMessage = '';
+  identifier = '';
+  password = '';
+
+  get isLocalAuth(): boolean {
+    return this.editionService.isLocalAuth();
+  }
 
   ngOnInit() {
+    if (this.isLocalAuth) {
+      if (this.authService.isTokenValid()) {
+        if (this.authService.mustChangePassword()) {
+          this.router.navigate(['/auth/change-password']);
+        } else {
+          this.router.navigate(['/']);
+        }
+      }
+      this.isReady = true;
+      return;
+    }
     // Vérifier les erreurs OAuth dans l'URL
     this.checkOAuthErrors();
     // Vérifier si le document de découverte est chargé
     this.checkReady();
+  }
+
+  submitLocalLogin() {
+    this.errorMessage = '';
+    if (!this.identifier.trim() || !this.password) {
+      this.errorMessage = 'Veuillez saisir votre identifiant et votre mot de passe.';
+      return;
+    }
+    this.isLoading = true;
+    this.authService.loginLocal(this.identifier, this.password).subscribe({
+      next: (res) => {
+        this.isLoading = false;
+        if (res.mustChangePassword || this.authService.mustChangePassword()) {
+          this.router.navigate(['/auth/change-password']);
+        } else {
+          this.router.navigate(['/']);
+        }
+      },
+      error: (err) => {
+        this.isLoading = false;
+        if (err?.status === 401) {
+          this.errorMessage = err?.error?.message || 'Identifiants incorrects.';
+        } else if (err?.status === 403) {
+          this.errorMessage = err?.error?.message || 'Ce compte local est désactivé.';
+        } else {
+          this.errorMessage = err?.error?.message || 'Impossible de joindre le serveur d\'authentification.';
+        }
+      }
+    });
   }
 
   private checkOAuthErrors() {

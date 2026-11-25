@@ -1,17 +1,43 @@
 import { Injectable, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
 import { OAuthService } from 'angular-oauth2-oidc';
 import { authConfig } from '../config/auth.config';
-import { BehaviorSubject, Observable, interval, Subscription } from 'rxjs';
+import { BehaviorSubject, Observable, interval, Subscription, tap } from 'rxjs';
 import { AccountContextService } from './account-context.service';
+import { EditionService } from './edition.service';
 import { Router } from '@angular/router';
+import { environment } from '../../../environments/environment';
+
+export interface LocalUserSummary {
+  id: string;
+  username: string;
+  email: string;
+  firstName?: string;
+  lastName?: string;
+  roles: string[];
+  mustChangePassword: boolean;
+  enabled: boolean;
+}
+
+export interface LocalLoginResponse {
+  accessToken: string;
+  tokenType: string;
+  expiresIn: number;
+  mustChangePassword: boolean;
+  user: LocalUserSummary;
+}
 
 @Injectable({
   providedIn: 'root'
 })
 export class AuthService {
+  private readonly LOCAL_TOKEN_KEY = 'tci_local_token';
+  private editionService = inject(EditionService);
+  private http = inject(HttpClient);
   private isAuthenticatedSubject = new BehaviorSubject<boolean>(false);
   private configured = false;
   private tokenCheckInterval?: Subscription;
+  private visibilityListenerAttached = false;
 
   constructor(
     private oauthService: OAuthService,
@@ -29,6 +55,20 @@ export class AuthService {
     }
     
     this.configured = true;
+
+    if (this.editionService.isLocalAuth()) {
+      const localToken = this.getLocalToken();
+      if (localToken && this.isTokenValid()) {
+        this.isAuthenticatedSubject.next(true);
+        this.startTokenCheck();
+        this.updateAccountContext(localToken);
+      } else {
+        this.clearLocalToken();
+        this.isAuthenticatedSubject.next(false);
+        this.accountContextService.clear();
+      }
+      return;
+    }
     
     // Forcer requireHttps à false dans la configuration pour éviter les erreurs HTTPS
     const config = {
@@ -261,23 +301,26 @@ export class AuthService {
     // Vérifier immédiatement
     this.checkTokenExpiration();
     
-    // Écouter les événements de visibilité de la page pour vérifier la session
-    // quand l'utilisateur revient sur l'application après une période d'inactivité
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) {
-        // L'utilisateur revient sur la page, vérifier la session
+    if (!this.visibilityListenerAttached) {
+      this.visibilityListenerAttached = true;
+      // Écouter les événements de visibilité de la page pour vérifier la session
+      // quand l'utilisateur revient sur l'application après une période d'inactivité
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+          // L'utilisateur revient sur la page, vérifier la session
+          setTimeout(() => {
+            this.checkTokenExpiration();
+          }, 1000);
+        }
+      });
+      
+      // Écouter aussi l'événement focus de la fenêtre
+      window.addEventListener('focus', () => {
         setTimeout(() => {
           this.checkTokenExpiration();
-        }, 1000); // Attendre 1 seconde pour laisser le temps à l'application de se stabiliser
-      }
-    });
-    
-    // Écouter aussi l'événement focus de la fenêtre
-    window.addEventListener('focus', () => {
-      setTimeout(() => {
-        this.checkTokenExpiration();
-      }, 1000);
-    });
+        }, 1000);
+      });
+    }
   }
 
   /**
@@ -296,7 +339,8 @@ export class AuthService {
    * car elle peut déclencher une redirection qui interrompt la navigation en cours.
    */
   private checkTokenExpiration(): void {
-    const token = this.oauthService.getAccessToken();
+    const token = this.getAccessToken();
+    const expiredRedirect = this.editionService.isLocalAuth() ? '/auth/login' : '/';
     
     // Si pas de token, l'utilisateur n'est pas authentifié
     if (!token) {
@@ -311,7 +355,10 @@ export class AuthService {
     
     // Vérifier l'expiration du token en décodant le payload
     try {
-      const payload = JSON.parse(atob(token.split('.')[1]));
+      const payload = this.decodeJwtPayload(token);
+      if (!payload || !payload.exp) {
+        throw new Error('Payload JWT invalide');
+      }
       const expirationTime = payload.exp * 1000; // Convertir en millisecondes
       const currentTime = Date.now();
       
@@ -324,11 +371,18 @@ export class AuthService {
         this.accountContextService.setContext({ accountType: null, organizationEmail: null });
         // Utiliser setTimeout pour éviter d'interrompre la navigation en cours
         setTimeout(() => {
-          this.router.navigate(['/']);
+          this.router.navigate([expiredRedirect]);
         }, 0);
         return;
       }
       
+      if (this.editionService.isLocalAuth()) {
+        if (!this.isAuthenticatedSubject.value) {
+          this.isAuthenticatedSubject.next(true);
+        }
+        return;
+      }
+
       // Si le token est valide selon l'expiration, vérifier aussi avec OAuthService
       if (currentTime < expirationTime) {
         const isValid = this.oauthService.hasValidAccessToken();
@@ -342,7 +396,7 @@ export class AuthService {
           this.accountContextService.setContext({ accountType: null, organizationEmail: null });
           // Utiliser setTimeout pour éviter d'interrompre la navigation en cours
           setTimeout(() => {
-            this.router.navigate(['/']);
+            this.router.navigate([expiredRedirect]);
           }, 0);
         } else {
           // Token valide, s'assurer que le statut est correct
@@ -359,7 +413,7 @@ export class AuthService {
         this.isAuthenticatedSubject.next(false);
         this.accountContextService.setContext({ accountType: null, organizationEmail: null });
         setTimeout(() => {
-          this.router.navigate(['/']);
+          this.router.navigate([expiredRedirect]);
         }, 0);
       }
     } catch (e) {
@@ -371,7 +425,7 @@ export class AuthService {
       this.accountContextService.setContext({ accountType: null, organizationEmail: null });
       // Utiliser setTimeout pour éviter d'interrompre la navigation en cours
       setTimeout(() => {
-        this.router.navigate(['/']);
+        this.router.navigate([expiredRedirect]);
       }, 0);
     }
   }
@@ -379,6 +433,7 @@ export class AuthService {
   private cleanupTokens() {
     // Arrêter la vérification périodique
     this.stopTokenCheck();
+    this.clearLocalToken();
     
     // Nettoyer les tokens localement de manière exhaustive
     // Nettoyer localStorage
@@ -445,6 +500,10 @@ export class AuthService {
   }
 
   public login(): void {
+    if (this.editionService.isLocalAuth()) {
+      this.router.navigate(['/auth/login']);
+      return;
+    }
     try {
       this.oauthService.initLoginFlow();
     } catch (error) {
@@ -453,7 +512,42 @@ export class AuthService {
     }
   }
 
+  public loginLocal(identifier: string, password: string): Observable<LocalLoginResponse> {
+    return this.http.post<LocalLoginResponse>(`${environment.apiUrl}/auth/local/login`, {
+      identifier: identifier.trim(),
+      password
+    }).pipe(
+      tap((res) => {
+        if (res?.accessToken) {
+          this.applyLocalSession(res.accessToken);
+        }
+      })
+    );
+  }
+
+  public changeLocalPassword(currentPassword: string, newPassword: string): Observable<LocalLoginResponse> {
+    return this.http.post<LocalLoginResponse>(`${environment.apiUrl}/user/local/change-password`, {
+      currentPassword,
+      newPassword
+    }).pipe(
+      tap((res) => {
+        if (res?.accessToken) {
+          this.applyLocalSession(res.accessToken);
+        }
+      })
+    );
+  }
+
   public logout(): void {
+    if (this.editionService.isLocalAuth()) {
+      this.stopTokenCheck();
+      this.clearLocalToken();
+      this.isAuthenticatedSubject.next(false);
+      this.accountContextService.clear();
+      this.router.navigate(['/auth/login']);
+      return;
+    }
+
     this.stopTokenCheck();
     
     // Nettoyer l'état local immédiatement
@@ -517,11 +611,30 @@ export class AuthService {
     this.router.navigate(['/']);
   }
 
+  public getAccessToken(): string | null {
+    if (this.editionService.isLocalAuth()) {
+      return this.getLocalToken();
+    }
+    return this.oauthService.getAccessToken() || null;
+  }
+
+  public mustChangePassword(): boolean {
+    if (!this.editionService.isLocalAuth()) {
+      return false;
+    }
+    const token = this.getLocalToken();
+    if (!token) {
+      return false;
+    }
+    const payload = this.decodeJwtPayload(token);
+    return payload?.pwd_change_required === true;
+  }
+
   public isAuthenticated(): Observable<boolean> {
     // Ne pas appeler checkTokenExpiration() ici car cela peut causer des effets de bord
     // (redirection) qui interrompent la navigation. La vérification périodique s'en charge.
     // On vérifie juste si le token est valide sans déclencher de redirection
-    const token = this.oauthService.getAccessToken();
+    const token = this.getAccessToken();
     if (token && this.isTokenValid()) {
       // Si le token est valide, s'assurer que le statut est à jour
       const currentValue = this.isAuthenticatedSubject.value;
@@ -537,6 +650,18 @@ export class AuthService {
    * Vérifie si le token est valide en vérifiant son expiration
    */
   public isTokenValid(): boolean {
+    if (this.editionService.isLocalAuth()) {
+      const localToken = this.getLocalToken();
+      if (!localToken) {
+        return false;
+      }
+      const payload = this.decodeJwtPayload(localToken);
+      if (!payload || !payload.exp) {
+        return false;
+      }
+      return Date.now() < payload.exp * 1000;
+    }
+
     if (!this.oauthService.hasValidAccessToken()) {
       return false;
     }
@@ -546,17 +671,18 @@ export class AuthService {
       return false;
     }
     
-    try {
-      const payload = JSON.parse(atob(token.split('.')[1]));
-      const expirationTime = payload.exp * 1000;
-      const currentTime = Date.now();
-      return currentTime < expirationTime;
-    } catch (e) {
+    const payload = this.decodeJwtPayload(token);
+    if (!payload || !payload.exp) {
       return false;
     }
+    return Date.now() < payload.exp * 1000;
   }
 
   public getUserInfo(): any {
+    if (this.editionService.isLocalAuth()) {
+      const token = this.getLocalToken();
+      return token ? this.decodeJwtPayload(token) : null;
+    }
     return this.oauthService.getIdentityClaims();
   }
 
@@ -577,29 +703,73 @@ export class AuthService {
    * @param role Le nom du rôle à vérifier (ex: 'ADMIN', 'USER')
    */
   public hasRole(role: string): boolean {
-    const token = this.oauthService.getAccessToken();
+    const token = this.getAccessToken();
     if (!token) {
       return false;
     }
 
-    try {
-      const payload = JSON.parse(atob(token.split('.')[1]));
-      // Vérifier dans realm_access.roles (rôles du realm)
-      const realmRoles = payload.realm_access?.roles || [];
-      // Vérifier dans resource_access[client-id].roles (rôles du client)
-      const clientRoles = payload.resource_access?.['frontend-client']?.roles || [];
-      // Vérifier aussi avec d'autres noms de client possibles
-      const allClientRoles = Object.values(payload.resource_access || {}).flatMap((client: any) => client.roles || []);
-      
-      return realmRoles.includes(role) || clientRoles.includes(role) || allClientRoles.includes(role);
-    } catch (e) {
-      console.warn('Impossible de décoder le token pour vérifier les rôles:', e);
+    const payload = this.decodeJwtPayload(token);
+    if (!payload) {
       return false;
+    }
+    const realmRoles = payload.realm_access?.roles || [];
+    const clientRoles = payload.resource_access?.['frontend-client']?.roles || [];
+    const allClientRoles = Object.values(payload.resource_access || {}).flatMap((client: any) => client.roles || []);
+
+    return realmRoles.includes(role) || clientRoles.includes(role) || allClientRoles.includes(role);
+  }
+
+  private applyLocalSession(token: string): void {
+    this.storeLocalToken(token);
+    this.isAuthenticatedSubject.next(true);
+    this.startTokenCheck();
+    this.updateAccountContext(token);
+  }
+
+  private getLocalToken(): string | null {
+    try {
+      return localStorage.getItem(this.LOCAL_TOKEN_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  private storeLocalToken(token: string): void {
+    try {
+      localStorage.setItem(this.LOCAL_TOKEN_KEY, token);
+    } catch (e) {
+      console.error('Impossible de stocker le jeton local:', e);
+    }
+  }
+
+  private clearLocalToken(): void {
+    try {
+      localStorage.removeItem(this.LOCAL_TOKEN_KEY);
+    } catch {
+      // ignore
+    }
+  }
+
+  private decodeJwtPayload(token: string): any | null {
+    try {
+      const parts = token.split('.');
+      if (parts.length < 2) {
+        return null;
+      }
+      const base64Url = parts[1];
+      const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+      const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+      const binary = atob(padded);
+      const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+      const json = new TextDecoder().decode(bytes);
+      return JSON.parse(json);
+    } catch {
+      return null;
     }
   }
 
   private updateAccountContext(tokenOverride?: string): void {
-    const tokenToUse = tokenOverride ?? this.oauthService.getAccessToken();
+    const tokenToUse = tokenOverride ?? this.getAccessToken();
     if (tokenToUse) {
       this.updateAccountContextWithToken(tokenToUse);
     } else {
@@ -609,7 +779,11 @@ export class AuthService {
 
   private updateAccountContextWithToken(token: string): void {
     try {
-      const payload = JSON.parse(atob(token.split('.')[1]));
+      const payload = this.decodeJwtPayload(token);
+      if (!payload) {
+        this.accountContextService.clear();
+        return;
+      }
 
       const realmRoles: string[] = payload.realm_access?.roles || [];
       const clientRoles: string[] = payload.resource_access?.['frontend-client']?.roles || [];

@@ -1,7 +1,7 @@
 import { Component, inject, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { OAuthService } from 'angular-oauth2-oidc';
+import { AuthService } from '../../core/services/auth.service';
 import { DecodeResult, SearchService } from '../services/search.service';
 import { SearchStateService } from '../services/search-state.service';
 
@@ -304,7 +304,7 @@ export class DecodeComponent implements OnInit {
   zone: string = 'DZ';
 
   private searchService = inject(SearchService);
-  private oauthService = inject(OAuthService);
+  private authService = inject(AuthService);
   private state = inject(SearchStateService);
 
   ngOnInit(): void {
@@ -338,8 +338,8 @@ export class DecodeComponent implements OnInit {
       },
       error: (err) => {
         this.error = err.message || 'Une erreur est survenue.';
-        if (err.status === 401 && this.oauthService.hasValidAccessToken()) {
-          this.oauthService.logOut();
+        if (err.status === 401 && this.authService.isTokenValid()) {
+          this.authService.logout();
         }
         this.isLoading = false;
       }

@@ -16,7 +16,7 @@ import {
     of,
     tap
 } from "rxjs";
-import {OAuthService} from 'angular-oauth2-oidc';
+import { AuthService } from '../../core/services/auth.service';
 
 @Component({
   selector: 'app-search-list-lots',
@@ -43,7 +43,7 @@ export class SearchListLotsComponent {
 
     //constructor(private searchService: SearchService) {}
   private searchService = inject(SearchService);
-  private oauthService = inject(OAuthService);
+  private authService = inject(AuthService);
 
     onFileSelected(event: Event): void {
         const input = event.target as HTMLInputElement;
@@ -134,7 +134,7 @@ export class SearchListLotsComponent {
      * Lance la recherche en respectant une limite de 5 requêtes par minute.
      */
     search(): void {
-      if (!this.oauthService.hasValidAccessToken()) {
+      if (!this.authService.isTokenValid()) {
         this.error = 'Vous devez être connecté pour effectuer une recherche.';
         return;
       }
@@ -239,7 +239,7 @@ export class SearchListLotsComponent {
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
-        URL.revokeObjectURL(url);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
         this.isSaved = true;
     }
 
@@ -275,7 +275,7 @@ export class SearchListLotsComponent {
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
-        URL.revokeObjectURL(url);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
         this.isSaved = true;
     }
 

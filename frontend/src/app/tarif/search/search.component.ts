@@ -2,7 +2,8 @@ import { Component, inject, OnDestroy, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { OAuthService } from 'angular-oauth2-oidc';
+import { AuthService } from '../../core/services/auth.service';
+import { EditionService } from '../../core/services/edition.service';
 import { defer, forkJoin, of, Subscription } from 'rxjs';
 import { catchError, map, retry, switchMap } from 'rxjs/operators';
 import { RegulatoryData, SearchService } from '../services/search.service';
@@ -82,6 +83,14 @@ interface GroupedP4 {
           {{ isLoading ? 'Analyse en cours...' : 'Rechercher' }}
         </button>
       </div>
+
+      <p class="ai-privacy-hint">
+        @if (isOnlineAi) {
+          Les désignations sont envoyées au fournisseur d'IA ({{ aiProviderLabel }}) ; n'y saisissez pas de données personnelles.
+        } @else {
+          Saisissez uniquement la désignation de la marchandise, sans données personnelles.
+        }
+      </p>
 
       <div class="quick-examples">
         <span class="quick-label">Exemples :</span>
@@ -360,6 +369,13 @@ interface GroupedP4 {
     .search-button:hover:not(:disabled) { background: #D97706; }
     .search-button:disabled { opacity: 0.45; cursor: not-allowed; }
 
+    .ai-privacy-hint {
+      margin: -4px 2px 10px;
+      font-size: 0.77rem;
+      color: #94A3B8;
+      line-height: 1.4;
+    }
+
     .quick-examples {
       display: flex;
       align-items: center;
@@ -628,7 +644,8 @@ export class SearchComponent implements OnInit, OnDestroy {
   }
 
   private searchService = inject(SearchService);
-  private oauthService = inject(OAuthService);
+  private authService = inject(AuthService);
+  private editionService = inject(EditionService);
   private route = inject(ActivatedRoute);
   private router = inject(Router);
   private state = inject(SearchStateService);
@@ -637,7 +654,15 @@ export class SearchComponent implements OnInit, OnDestroy {
   guestTrialsRemaining$ = this.searchService.guestTrialsRemaining$;
 
   get isAuthenticated(): boolean {
-    return this.oauthService.hasValidAccessToken();
+    return this.authService.isTokenValid();
+  }
+
+  get isOnlineAi(): boolean {
+    return this.editionService.aiProvider() !== 'ollama';
+  }
+
+  get aiProviderLabel(): string {
+    return this.editionService.aiProviderLabel();
   }
 
   ngOnInit(): void {
@@ -812,8 +837,8 @@ export class SearchComponent implements OnInit, OnDestroy {
       },
       error: (err: any) => {
         this.stopLoadingStages();
-        if ((err.status === 401 || err.status === 403) && this.oauthService.hasValidAccessToken()) {
-          this.oauthService.logOut();
+        if ((err.status === 401 || err.status === 403) && this.authService.isTokenValid()) {
+          this.authService.logout();
         }
         this.error = err.message || 'Une erreur est survenue lors de la recherche.';
         this.isLoading = false;

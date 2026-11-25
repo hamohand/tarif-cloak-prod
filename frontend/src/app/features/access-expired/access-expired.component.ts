@@ -1,34 +1,63 @@
-import { Component } from '@angular/core';
+import { Component, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { RouterLink } from '@angular/router';
+import { EditionService } from '../../core/services/edition.service';
+import { AuthService } from '../../core/services/auth.service';
 
 @Component({
   selector: 'app-access-expired',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, RouterLink],
   template: `
     <div class="expired-page">
       <div class="expired-container">
-        <div class="expired-icon">🙏</div>
-        <h1 class="expired-title">Merci pour votre participation</h1>
-        <p class="expired-message">
-          Votre période de test à la phase beta d'<strong>TCI</strong> est terminée.
-        </p>
-        <p class="expired-contact-intro">
-          Pour la prolonger ou passer à un plan commercial, contactez notre équipe :
-        </p>
-        <div class="contact-links">
-          <a href="mailto:contact@enclume-numerique.com" class="contact-item email-link">
-            <span class="contact-icon">✉️</span>
-            <span>contact&#64;enclume-numerique.com</span>
-          </a>
-          <a href="https://wa.me/213XXXXXXXXX" target="_blank" rel="noopener" class="contact-item whatsapp-link">
-            <span class="contact-icon">💬</span>
-            <span>WhatsApp</span>
-          </a>
-        </div>
-        <p class="expired-footer">
-          Nous vous remercions pour vos retours précieux qui nous aident à améliorer TCI.
-        </p>
+        @if (isLocalMode) {
+          <div class="expired-icon">🔒</div>
+          <h1 class="expired-title">Licence locale expirée ou inactive</h1>
+          <p class="expired-message">
+            L'accès à cette instance locale <strong>TCI</strong> nécessite une licence valide ou un quota mensuel disponible.
+          </p>
+          @if (isOrganizationOwner) {
+            <p class="expired-contact-intro">
+              Vous pouvez importer ou renouveler votre jeton de licence depuis la gestion du compte organisation :
+            </p>
+            <div class="contact-links">
+              <a routerLink="/organization/account" class="contact-item email-link">
+                <span class="contact-icon">🗝️</span>
+                <span>Activer une nouvelle licence</span>
+              </a>
+            </div>
+          } @else {
+            <p class="expired-contact-intro">
+              Veuillez contacter l'administrateur de votre organisation pour renouveler la licence locale.
+            </p>
+          }
+          <p class="expired-footer">
+            Support technique : contact&#64;enclume-numerique.com
+          </p>
+        } @else {
+          <div class="expired-icon">🙏</div>
+          <h1 class="expired-title">Merci pour votre participation</h1>
+          <p class="expired-message">
+            Votre période de test à la phase beta d'<strong>TCI</strong> est terminée.
+          </p>
+          <p class="expired-contact-intro">
+            Pour la prolonger ou passer à un plan commercial, contactez notre équipe :
+          </p>
+          <div class="contact-links">
+            <a href="mailto:contact@enclume-numerique.com" class="contact-item email-link">
+              <span class="contact-icon">✉️</span>
+              <span>contact&#64;enclume-numerique.com</span>
+            </a>
+            <a href="https://wa.me/213XXXXXXXXX" target="_blank" rel="noopener" class="contact-item whatsapp-link">
+              <span class="contact-icon">💬</span>
+              <span>WhatsApp</span>
+            </a>
+          </div>
+          <p class="expired-footer">
+            Nous vous remercions pour vos retours précieux qui nous aident à améliorer TCI.
+          </p>
+        }
       </div>
     </div>
   `,
@@ -145,4 +174,15 @@ import { CommonModule } from '@angular/common';
     }
   `]
 })
-export class AccessExpiredComponent {}
+export class AccessExpiredComponent {
+  private editionService = inject(EditionService);
+  private authService = inject(AuthService);
+
+  get isLocalMode(): boolean {
+    return this.editionService.isLocalMode();
+  }
+
+  get isOrganizationOwner(): boolean {
+    return this.authService.hasRole('ORGANIZATION');
+  }
+}

@@ -1,6 +1,6 @@
 import { Component, OnInit, inject, OnDestroy, signal } from '@angular/core';
-import { Router, RouterLink, RouterLinkActive } from '@angular/router';
-import { Observable, interval, Subscription, combineLatest } from 'rxjs';
+import { Router, NavigationEnd, RouterLink, RouterLinkActive } from '@angular/router';
+import { Observable, BehaviorSubject, interval, Subscription, combineLatest } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
 import { AlertService } from '../../../core/services/alert.service';
 import { InvoiceService } from '../../../core/services/invoice.service';
@@ -9,9 +9,11 @@ import { MarketProfileService } from '../../../core/services/market-profile.serv
 import { OrganizationAccountService, OrganizationInfo } from '../../../core/services/organization-account.service';
 import { PaymentService } from '../../../core/services/payment.service';
 import { UserService } from '../../../core/services/user.service';
+import { EditionService } from '../../../core/services/edition.service';
+import { LicenseApiService, LicenseStatus } from '../../../core/services/license-api.service';
 import { environment } from '../../../../environments/environment';
 import { AsyncPipe, CommonModule } from '@angular/common';
-import { take, map, catchError, switchMap } from 'rxjs/operators';
+import { take, map, catchError, switchMap, filter, distinctUntilChanged } from 'rxjs/operators';
 import { of } from 'rxjs';
 
 @Component({
@@ -27,6 +29,11 @@ import { of } from 'rxjs';
             <span class="brand-country-code">{{ countryCode }}</span>
           }
         </a>
+        @if (isLocalMode()) {
+          <span class="local-ai-pill" [title]="'Moteur IA configuré : ' + aiProviderLabel()">
+            Local · {{ aiProviderLabel() }}
+          </span>
+        }
       </div>
 
       <button class="hamburger" (click)="toggleMobileMenu()" [class.active]="mobileMenuOpen()">
@@ -51,7 +58,7 @@ import { of } from 'rxjs';
         } @else {
           <a routerLink="/" class="nav-link" (click)="closeMobileMenu()">Accueil إستقبال</a>
         }
-        @if (!isBetaMode) {
+        @if (!isBetaMode && !isLocalMode()) {
           <a routerLink="/pricing" class="nav-link pricing-link" (click)="closeMobileMenu()">
             Plans-prix
           </a>
@@ -60,23 +67,32 @@ import { of } from 'rxjs';
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
           Contact اتصال
         </button>
-        @if ((isAuthenticated$ | async) && !isBetaMode) {
-          @if (isOrganizationAccount$ | async) {
-            @if (alertCount > 0) {
-              <a routerLink="/alerts" class="nav-link alerts-link" (click)="closeMobileMenu()">
-                🔔 Alertes
-                <span class="alert-badge">{{ alertCount }}</span>
-              </a>
+        @if (isAuthenticated$ | async) {
+          @if (!isBetaMode && !isLocalMode()) {
+            @if (isOrganizationAccount$ | async) {
+              @if (alertCount > 0) {
+                <a routerLink="/alerts" class="nav-link alerts-link" (click)="closeMobileMenu()">
+                  🔔 Alertes
+                  <span class="alert-badge">{{ alertCount }}</span>
+                </a>
+              }
+            } @else if (isCollaboratorAccount$ | async) {
+              @if (!isAdmin()) {
+                <a routerLink="/dashboard" class="nav-link" (click)="closeMobileMenu()">Tableau de bord</a>
+              }
+              @if (alertCount > 0) {
+                <a routerLink="/alerts" class="nav-link alerts-link" (click)="closeMobileMenu()">
+                  🔔 Alertes
+                  <span class="alert-badge">{{ alertCount }}</span>
+                </a>
+              }
             }
-          } @else if (isCollaboratorAccount$ | async) {
-            @if (!isAdmin()) {
+          } @else if (isLocalMode()) {
+            @if (isCollaboratorAccount$ | async) {
               <a routerLink="/dashboard" class="nav-link" (click)="closeMobileMenu()">Tableau de bord</a>
             }
-            @if (alertCount > 0) {
-              <a routerLink="/alerts" class="nav-link alerts-link" (click)="closeMobileMenu()">
-                🔔 Alertes
-                <span class="alert-badge">{{ alertCount }}</span>
-              </a>
+            @if (isLocalAuth()) {
+              <a routerLink="/auth/change-password" class="nav-link" (click)="closeMobileMenu()">Mot de passe</a>
             }
           }
         }
@@ -89,7 +105,9 @@ import { of } from 'rxjs';
             </span>
             <button (click)="logout(); closeMobileMenu()" class="btn btn-outline">Déconnexion</button>
           } @else {
-            <button (click)="goToRegister(); closeMobileMenu()" class="btn btn-secondary">Créer un compte إنشاء حساب</button>
+            @if (!isLocalAuth()) {
+              <button (click)="goToRegister(); closeMobileMenu()" class="btn btn-secondary">Créer un compte إنشاء حساب</button>
+            }
             <button (click)="login(); closeMobileMenu()" class="btn btn-primary">Connexion اتصال</button>
           }
         </div>
@@ -102,7 +120,9 @@ import { of } from 'rxjs';
           </span>
           <button (click)="logout()" class="btn btn-outline">Déconnexion</button>
         } @else {
-          <button (click)="goToRegister()" class="btn btn-secondary">Créer un compte إنشاء حساب</button>
+          @if (!isLocalAuth()) {
+            <button (click)="goToRegister()" class="btn btn-secondary">Créer un compte إنشاء حساب</button>
+          }
           <button (click)="login()" class="btn btn-primary">Connexion اتصال</button>
         }
       </div>
@@ -114,7 +134,15 @@ import { of } from 'rxjs';
         <div class="renewal-modal" (click)="$event.stopPropagation()">
           <button class="modal-close-btn" (click)="closeRenewalModal()">✕</button>
           
-          @if (isBetaMode) {
+          @if (isLocalMode()) {
+            <h3>Licence locale non activée ou pack épuisé</h3>
+            <p>Activez ou rechargez votre clé signée TCI1 dans votre espace organisation pour débloquer les recherches IA (le décodage reste accessible).</p>
+            <div class="renewal-modal-actions">
+              <a routerLink="/organization/account" class="btn-modal btn-modal-primary" (click)="closeRenewalModal()">
+                Gérer la licence
+              </a>
+            </div>
+          } @else if (isBetaMode) {
             <h3>Quota Épuisé</h3>
             <p>Merci pour votre participation. Veuillez contacter l'administrateur si vous souhaitez continuer à tester.</p>
             <div class="renewal-modal-actions">
@@ -154,7 +182,12 @@ import { of } from 'rxjs';
     @if ((isAuthenticated$ | async) && (isOrganizationAccount$ | async)) {
       @if (!(canMakeRequests$ | async)) {
         <div class="trial-expired-banner">
-          @if (isBetaMode) {
+          @if (isLocalMode()) {
+            <p>⚠️ Licence locale non activée, expirée ou pack de crédits épuisé. Activez une clé TCI1 valide pour débloquer les recherches IA (le décodage reste accessible).</p>
+            <div class="banner-actions">
+              <a routerLink="/organization/account" class="btn-banner btn-banner-primary">Gérer la licence</a>
+            </div>
+          } @else if (isBetaMode) {
             <div class="banner-beta-message">
               <p class="banner-beta-thanks">🙏 Merci pour votre participation à la phase bêta d'TCI !</p>
               <p class="banner-beta-sub">Si vous désirez continuer, contactez l'administrateur.</p>
@@ -186,10 +219,10 @@ import { of } from 'rxjs';
             <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/></svg>
             <span>Crédits</span>
           </a>
-          @if (orgQuota !== null && isBetaMode) {
+          @if (orgQuota !== null && (isBetaMode || isLocalMode())) {
             <div class="credits-counter" [class.credits-low]="creditsRatio <= 0.2" [class.credits-medium]="creditsRatio > 0.2 && creditsRatio <= 0.5">
               <div class="credits-label">
-                <span>Crédits restants</span>
+                <span>{{ isLocalMode() && quotaMode === 'PACK' ? 'Pack restant' : 'Crédits restants' }}</span>
                 <span class="credits-numbers">{{ creditsRemaining }} / {{ orgQuota }}</span>
               </div>
               <div class="credits-bar-track">
@@ -197,7 +230,7 @@ import { of } from 'rxjs';
               </div>
             </div>
           }
-          @if (!isBetaMode) {
+          @if (!isBetaMode && !isLocalMode()) {
             <a routerLink="/organization/invoices" routerLinkActive="router-link-active" class="org-nav-link invoices-link">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
               <span>Factures</span>
@@ -220,7 +253,7 @@ import { of } from 'rxjs';
       </nav>
     }
     
-    @if (isAuthenticated$ | async) {
+    @if ((isAuthenticated$ | async) && !isLocalMode()) {
       @if (isAdmin()) {
         <nav class="admin-navbar">
           <div class="admin-nav-links">
@@ -295,6 +328,21 @@ import { of } from 'rxjs';
       text-transform: uppercase;
       letter-spacing: 0.5px;
       box-shadow: var(--neu-extruded-sm, 5px 5px 10px rgba(163,177,198,0.6), -5px -5px 10px rgba(255,255,255,0.5));
+    }
+
+    .local-ai-pill {
+      display: inline-flex;
+      align-items: center;
+      margin-left: 0.5rem;
+      padding: 0.2rem 0.55rem;
+      border-radius: 999px;
+      font-family: var(--font-mono, monospace);
+      font-size: 0.72rem;
+      font-weight: 600;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: #7DD3FC;
+      white-space: nowrap;
     }
 
     /* ─── Hamburger ─── */
@@ -868,6 +916,12 @@ export class NavbarComponent implements OnInit, OnDestroy {
   private paymentService = inject(PaymentService);
   private userService = inject(UserService);
 
+  private editionService = inject(EditionService);
+  private licenseApiService = inject(LicenseApiService);
+  isLocalMode = () => this.editionService.isLocalMode();
+  isLocalAuth = () => this.editionService.isLocalAuth();
+  aiProviderLabel = () => this.editionService.aiProviderLabel();
+
   showRenewalModal = false;
   isRenewing = false;
   showContactPopup = false;
@@ -898,11 +952,14 @@ export class NavbarComponent implements OnInit, OnDestroy {
   newInvoicesCount = 0;
   overdueInvoicesCount = 0;
   orgQuota: number | null = null;
+  quotaMode: string | null = null;
   creditsRemaining = 0;
   creditsRatio = 1;
   private previousInvoicesCount: number | null = null;
   private previousOverdueInvoicesCount: number | null = null;
   private refreshSubscription?: Subscription;
+  private extraSubscriptions = new Subscription();
+  private quotaRefreshTrigger$ = new BehaviorSubject<void>(undefined);
 
   ngOnInit() {
     this.isAuthenticated$ = this.authService.isAuthenticated();
@@ -913,7 +970,8 @@ export class NavbarComponent implements OnInit, OnDestroy {
     // Par défaut, on suppose que les requêtes sont autorisées
     this.canMakeRequests$ = combineLatest([
       this.isOrganizationAccount$,
-      this.isCollaboratorAccount$
+      this.isCollaboratorAccount$,
+      this.quotaRefreshTrigger$
     ]).pipe(
       switchMap(([isOrg, isCollab]) => {
         const hasOrgOrCollabAccount = isOrg || isCollab;
@@ -947,15 +1005,37 @@ export class NavbarComponent implements OnInit, OnDestroy {
       this.countryCode$ = of(null);
     }
 
-    this.loadAlertCount();
-    this.loadNewInvoicesCount();
-    this.loadOverdueInvoicesCount();
-    this.loadOrgQuota();
-    // Rafraîchir les compteurs toutes les 30 secondes
-    this.refreshSubscription = interval(30000).subscribe(() => {
+    if (!this.isLocalMode()) {
       this.loadAlertCount();
       this.loadNewInvoicesCount();
       this.loadOverdueInvoicesCount();
+    }
+    this.loadOrgQuota();
+    this.extraSubscriptions.add(
+      this.isOrganizationAccount$.pipe(distinctUntilChanged()).subscribe(() => {
+        this.loadOrgQuota();
+      })
+    );
+    this.extraSubscriptions.add(
+      this.router.events.pipe(filter(event => event instanceof NavigationEnd)).subscribe(() => {
+        this.loadOrgQuota();
+      })
+    );
+    this.extraSubscriptions.add(
+      this.licenseApiService.licenseChanged$.subscribe((status: LicenseStatus) => {
+        this.applyLicenseStatus(status);
+        this.quotaRefreshTrigger$.next();
+      })
+    );
+    // Rafraîchir les compteurs toutes les 15 secondes
+    this.refreshSubscription = interval(15000).subscribe(() => {
+      if (!this.isLocalMode()) {
+        this.loadAlertCount();
+        this.loadNewInvoicesCount();
+        this.loadOverdueInvoicesCount();
+      } else {
+        this.quotaRefreshTrigger$.next();
+      }
       this.loadOrgQuota();
     });
   }
@@ -964,6 +1044,7 @@ export class NavbarComponent implements OnInit, OnDestroy {
     if (this.refreshSubscription) {
       this.refreshSubscription.unsubscribe();
     }
+    this.extraSubscriptions.unsubscribe();
   }
 
   loadAlertCount() {
@@ -1000,11 +1081,47 @@ export class NavbarComponent implements OnInit, OnDestroy {
     });
   }
 
+  private applyLicenseStatus(status: LicenseStatus): void {
+    const limit = status.totalQuota ?? status.monthlyQuota ?? null;
+    this.quotaMode = status.quotaMode ?? null;
+    if (limit === null) {
+      this.orgQuota = null;
+      this.creditsRemaining = 0;
+      this.creditsRatio = 1;
+      return;
+    }
+    this.orgQuota = limit;
+    if (status.quotaExhausted) {
+      this.creditsRemaining = 0;
+    } else if (status.creditsRemaining != null) {
+      this.creditsRemaining = Math.max(0, status.creditsRemaining);
+    } else {
+      const used = status.creditsUsed ?? 0;
+      this.creditsRemaining = Math.max(0, limit - used);
+    }
+    this.creditsRatio = limit > 0 ? this.creditsRemaining / limit : 0;
+  }
+
   loadOrgQuota() {
     this.isOrganizationAccount$.pipe(take(1)).subscribe(isOrganization => {
-      if (!isOrganization) return;
+      if (!isOrganization) {
+        this.orgQuota = null;
+        this.quotaMode = null;
+        return;
+      }
+      if (this.isLocalMode()) {
+        this.licenseApiService.getStatus().subscribe({
+          next: (status: LicenseStatus) => this.applyLicenseStatus(status),
+          error: () => {
+            this.orgQuota = null;
+            this.quotaMode = null;
+          }
+        });
+        return;
+      }
       this.organizationAccountService.getMyOrganization().subscribe({
         next: (org: OrganizationInfo) => {
+          this.quotaMode = null;
           if (org.monthlyQuota != null) {
             this.orgQuota = org.monthlyQuota;
             const used = org.currentMonthUsage ?? 0;
@@ -1014,7 +1131,10 @@ export class NavbarComponent implements OnInit, OnDestroy {
             this.orgQuota = null;
           }
         },
-        error: () => { this.orgQuota = null; }
+        error: () => {
+          this.orgQuota = null;
+          this.quotaMode = null;
+        }
       });
     });
   }

@@ -9,6 +9,9 @@ export const environment: Environment = {
     redirectUri: 'http://localhost:4200/'
   },
   apiUrl: 'http://localhost:8081/api',
-  marketVersion: 'DEFAULT' // DEFAULT, DZ, etc.
+  marketVersion: 'DEFAULT', // DEFAULT, DZ, etc.
+  appEdition: 'saas-dz-ue',
+  authMode: 'keycloak',
+  aiProvider: 'openai'
 };
 

@@ -1,23 +1,115 @@
 import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { FormBuilder, FormGroup, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
 import {
   OrganizationAccountService,
   OrganizationCollaborator,
-  OrganizationInfo
+  OrganizationInfo,
+  OrganizationUsageLogsResponse
 } from '../../core/services/organization-account.service';
 import { AuthService } from '../../core/services/auth.service';
+import { EditionService } from '../../core/services/edition.service';
+import { LicenseApiService, LicenseStatus } from '../../core/services/license-api.service';
 import { take } from 'rxjs/operators';
 import { Observable } from 'rxjs';
 
 @Component({
   selector: 'app-organization-account',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule],
+  imports: [CommonModule, ReactiveFormsModule, FormsModule],
   template: `
     <ng-container *ngIf="(isOrganizationAccount$ | async); else notOrganization">
       <div class="page-container">
         <h1>Mon organisation</h1>
+
+        <section class="card" *ngIf="isLocalMode()">
+          <div class="card-header">
+            <div>
+              <h2>Licence locale</h2>
+              <p class="subtitle">Activation et validité hors-ligne de votre poste TCI ({{ aiProviderLabel() }})</p>
+            </div>
+            <div *ngIf="licenseStatus">
+              <span class="status-badge"
+                [class.status-active]="licenseStatus.valid"
+                [class.status-inactive]="!licenseStatus.valid">
+                {{ licenseStatus.valid ? (licenseStatus.state === 'GRACE_PERIOD' ? 'Période de grâce' : 'Active') : 'Inactive (' + licenseStatus.state + ')' }}
+              </span>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="info-grid" *ngIf="licenseStatus">
+              <div>
+                <h3>Plan</h3>
+                <p>{{ licenseStatus.planName || '-' }}</p>
+              </div>
+              <div>
+                <h3>Identifiant Box</h3>
+                <p>{{ licenseStatus.boxId || '-' }}</p>
+              </div>
+              <div>
+                <h3>Expiration</h3>
+                <p>{{ licenseStatus.expiresAt || '-' }}</p>
+              </div>
+              <div>
+                <h3>Utilisateurs max</h3>
+                <p>{{ licenseStatus.maxUsers != null ? licenseStatus.maxUsers : 'Illimité' }}</p>
+              </div>
+              <div>
+                <h3>Mode de facturation</h3>
+                <p>{{ formatQuotaMode(licenseStatus.quotaMode) }}</p>
+              </div>
+            </div>
+
+            <div class="pack-gauge-box" *ngIf="licenseStatus && getActiveQuotaLimit() !== null">
+              <div class="pack-gauge-header">
+                <span>
+                  <strong>{{ licenseStatus.quotaMode === 'PACK' ? 'Pack de crédits IA' : 'Quota mensuel' }} :</strong>
+                  {{ (licenseStatus.creditsUsed ?? 0) | number }} / {{ getActiveQuotaLimit() | number }} crédits utilisés
+                </span>
+                <span class="balance-pill" [class.balance-low]="isLowBalance()" [class.balance-empty]="licenseStatus.quotaExhausted">
+                  Solde restant : {{ (licenseStatus.creditsRemaining ?? 0) | number }} crédits
+                </span>
+              </div>
+              <div class="pack-progress-track">
+                <div
+                  class="pack-progress-fill"
+                  [style.width.%]="packProgressPercent()"
+                  [class.gauge-warn]="packProgressPercent() >= 80 && packProgressPercent() < 100"
+                  [class.gauge-danger]="packProgressPercent() >= 100">
+                </div>
+              </div>
+              <div *ngIf="licenseStatus.quotaExhausted" class="pack-alert pack-alert-danger">
+                Pack de crédits IA épuisé. Le décodage reste accessible ; collez ci-dessous une nouvelle clé de recharge TCI1.
+              </div>
+              <div *ngIf="!licenseStatus.quotaExhausted && isLowBalance()" class="pack-alert pack-alert-warning">
+                Solde faible ({{ licenseStatus.creditsRemaining ?? 0 }} crédit(s) restant(s)) : pensez à commander un pack de recharge TCI1.
+              </div>
+            </div>
+            <p class="rate-hint">
+              Barème local : Décodage = 0 crédit (inclus dans le socle) · Recherche IA = 2 crédits · Batch = 1 crédit/article
+            </p>
+            <p *ngIf="licenseStatus?.message"
+              [class.error-message]="!licenseStatus?.valid"
+              [class.success-message]="licenseStatus?.valid"
+              style="margin-top: 0.75rem;">
+              {{ licenseStatus?.message }}
+            </p>
+            <form [formGroup]="licenseForm" (ngSubmit)="activateLicense()" style="margin-top: 1rem; display: flex; flex-direction: column; gap: 0.75rem;">
+              <div class="form-group">
+                <label for="licenseToken">Activer / renouveler avec un jeton signé (format TCI1...)</label>
+                <textarea id="licenseToken" rows="3" formControlName="token" placeholder="TCI1.eyJ..."></textarea>
+              </div>
+              <div class="form-actions">
+                <button type="submit" [disabled]="licenseForm.invalid || activatingLicense">
+                  <span *ngIf="activatingLicense">Activation...</span>
+                  <span *ngIf="!activatingLicense">Activer la licence</span>
+                </button>
+              </div>
+            </form>
+            <p class="success-message" *ngIf="licenseActivateSuccess">{{ licenseActivateSuccess }}</p>
+            <p class="error-message" *ngIf="licenseActivateError">{{ licenseActivateError }}</p>
+          </div>
+        </section>
 
         <section class="card" *ngIf="organization">
           <div class="card-header">
@@ -61,7 +153,7 @@ import { Observable } from 'rxjs';
 
         <section class="card">
           <div class="card-header">
-            <h2>Inviter un collaborateur</h2>
+            <h2>{{ isLocalMode() ? 'Ajouter un collaborateur local' : 'Inviter un collaborateur' }}</h2>
           </div>
           <div class="card-body">
             <form [formGroup]="inviteForm" (ngSubmit)="invite()" class="form-grid">
@@ -89,13 +181,21 @@ import { Observable } from 'rxjs';
               </div>
               <div class="form-actions">
                 <button type="submit" [disabled]="inviteForm.invalid || inviting || emailConflictsWithOrganization()">
-                  <span *ngIf="inviting">Envoi...</span>
-                  <span *ngIf="!inviting">Inviter</span>
+                  <span *ngIf="inviting">{{ isLocalMode() ? 'Création...' : 'Envoi...' }}</span>
+                  <span *ngIf="!inviting">{{ isLocalMode() ? 'Créer le compte' : 'Inviter' }}</span>
                 </button>
               </div>
             </form>
             <p class="success-message" *ngIf="inviteSuccess">{{ inviteSuccess }}</p>
             <p class="error-message" *ngIf="inviteError">{{ inviteError }}</p>
+            <div *ngIf="createdCredentials" class="credentials-box">
+              <p><strong>Identifiant :</strong> <code>{{ createdCredentials.username }}</code></p>
+              <p><strong>Mot de passe temporaire :</strong> <code>{{ createdCredentials.temporaryPassword }}</code></p>
+              <p class="subtitle">Le collaborateur devra changer ce mot de passe dès sa première connexion.</p>
+              <button type="button" class="btn btn-secondary" (click)="copyCredentials()">
+                {{ credentialsCopied ? '✅ Identifiants copiés' : '📋 Copier les identifiants' }}
+              </button>
+            </div>
             <p class="warning-message" *ngIf="emailConflictsWithOrganization()">
               L'email du collaborateur doit être différent de celui de l'organisation.
             </p>
@@ -154,6 +254,97 @@ import { Observable } from 'rxjs';
               </tr>
               </tbody>
             </table>
+          </div>
+        </section>
+
+        <section class="card" *ngIf="isLocalMode()">
+          <div class="card-header">
+            <div>
+              <h2>Relevé de consommation &amp; Export CSV</h2>
+              <p class="subtitle">Suivi détaillé des crédits consommés par poste et export comptable</p>
+            </div>
+            <button
+              type="button"
+              class="btn-export"
+              (click)="exportUsageCsv()"
+              [disabled]="!usageLogsResponse || usageLogsResponse.usageLogs.length === 0">
+              📥 Exporter le relevé CSV
+            </button>
+          </div>
+          <div class="card-body">
+            <div class="usage-filters">
+              <div class="usage-shortcuts">
+                <button type="button" class="btn-filter" *ngIf="licenseStatus?.packStartedAt" (click)="setPeriodPack()">
+                  Depuis début du pack
+                </button>
+                <button type="button" class="btn-filter" (click)="setPeriodCurrentMonth()">
+                  Mois en cours
+                </button>
+                <button type="button" class="btn-filter" (click)="setPeriodAll()">
+                  Tout l'historique
+                </button>
+              </div>
+              <div class="usage-date-inputs">
+                <label>
+                  Du
+                  <input type="date" [(ngModel)]="usageStartDate">
+                </label>
+                <label>
+                  Au
+                  <input type="date" [(ngModel)]="usageEndDate">
+                </label>
+                <button type="button" class="btn-filter-apply" (click)="loadUsageLogs()" [disabled]="loadingUsageLogs">
+                  {{ loadingUsageLogs ? 'Chargement...' : 'Actualiser' }}
+                </button>
+              </div>
+            </div>
+
+            <p class="error-message" *ngIf="usageLogsError">{{ usageLogsError }}</p>
+
+            <div class="usage-summary-grid" *ngIf="usageLogsResponse">
+              <div class="usage-metric">
+                <span class="usage-metric-label">Opérations IA</span>
+                <strong class="usage-metric-value">{{ usageLogsResponse.totalRequests | number }}</strong>
+              </div>
+              <div class="usage-metric">
+                <span class="usage-metric-label">Crédits consommés</span>
+                <strong class="usage-metric-value">{{ usageLogsResponse.totalCredits ?? 0 | number }}</strong>
+              </div>
+              <div class="usage-metric">
+                <span class="usage-metric-label">Tokens IA</span>
+                <strong class="usage-metric-value">{{ computeTotalTokens() | number }}</strong>
+              </div>
+            </div>
+
+            <p *ngIf="loadingUsageLogs" class="empty-state">Chargement du relevé de consommation...</p>
+            <p *ngIf="!loadingUsageLogs && usageLogsResponse && usageLogsResponse.usageLogs.length === 0" class="empty-state">
+              Aucune requête enregistrée sur cette période.
+            </p>
+
+            <div class="usage-table-wrapper" *ngIf="!loadingUsageLogs && usageLogsResponse && usageLogsResponse.usageLogs.length > 0">
+              <table class="collaborators-table usage-table">
+                <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Collaborateur</th>
+                  <th>Opération</th>
+                  <th>Désignation / Lot</th>
+                  <th>Crédits</th>
+                  <th>Tokens</th>
+                </tr>
+                </thead>
+                <tbody>
+                <tr *ngFor="let item of usageLogsResponse.usageLogs">
+                  <td>{{ item.timestamp | date:'dd/MM/yyyy HH:mm' }}</td>
+                  <td>{{ item.collaboratorName }}</td>
+                  <td>{{ formatEndpointLabel(item.endpoint) }}</td>
+                  <td class="usage-term">{{ item.searchTerm || '-' }}</td>
+                  <td><strong>{{ item.credits ?? 0 }}</strong></td>
+                  <td>{{ item.tokensUsed != null ? (item.tokensUsed | number) : '-' }}</td>
+                </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </section>
       </div>
@@ -547,6 +738,232 @@ import { Observable } from 'rxjs';
       cursor: not-allowed;
     }
 
+    textarea {
+      width: 100%;
+      padding: 0.75rem;
+      border-radius: var(--neu-radius-inner);
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      background: var(--neu-bg);
+      color: var(--neu-text-primary);
+      font-family: var(--font-mono, monospace);
+      font-size: 0.85rem;
+    }
+
+    .credentials-box {
+      margin-top: 1rem;
+      padding: 1rem;
+      border-radius: var(--neu-radius-inner);
+      background: rgba(54, 179, 126, 0.1);
+      border: 1px solid rgba(54, 179, 126, 0.35);
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+      align-items: flex-start;
+    }
+
+    .credentials-box code {
+      padding: 0.15rem 0.45rem;
+      border-radius: 6px;
+      background: rgba(15, 23, 42, 0.08);
+      font-family: var(--font-mono, monospace);
+      font-weight: 600;
+    }
+
+    .pack-gauge-box {
+      margin-top: 1.25rem;
+      padding: 1rem 1.25rem;
+      border-radius: var(--neu-radius-inner);
+      background: var(--neu-bg);
+      box-shadow: var(--neu-inset);
+    }
+
+    .pack-gauge-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-bottom: 0.65rem;
+      color: var(--neu-text-primary);
+    }
+
+    .balance-pill {
+      padding: 0.25rem 0.75rem;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--neu-accent-secondary);
+      background: var(--neu-bg);
+      box-shadow: var(--neu-extruded-sm);
+    }
+
+    .balance-pill.balance-low {
+      color: #b45309;
+    }
+
+    .balance-pill.balance-empty {
+      color: var(--neu-accent-danger);
+    }
+
+    .pack-progress-track {
+      width: 100%;
+      height: 12px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.22);
+      overflow: hidden;
+    }
+
+    .pack-progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--neu-accent-secondary);
+      transition: width 0.3s ease;
+    }
+
+    .pack-progress-fill.gauge-warn {
+      background: #d97706;
+    }
+
+    .pack-progress-fill.gauge-danger {
+      background: var(--neu-accent-danger);
+    }
+
+    .pack-alert {
+      margin-top: 0.75rem;
+      padding: 0.65rem 0.9rem;
+      border-radius: var(--neu-radius-inner);
+      font-size: 0.9rem;
+      font-weight: 600;
+    }
+
+    .pack-alert-warning {
+      background: rgba(217, 119, 6, 0.12);
+      color: #92400e;
+      border: 1px solid rgba(217, 119, 6, 0.35);
+    }
+
+    .pack-alert-danger {
+      background: rgba(229, 72, 77, 0.12);
+      color: var(--neu-accent-danger);
+      border: 1px solid rgba(229, 72, 77, 0.35);
+    }
+
+    .rate-hint {
+      margin: 0.75rem 0 0;
+      font-size: 0.82rem;
+      color: var(--neu-text-muted);
+    }
+
+    .usage-filters {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+      margin-bottom: 1rem;
+    }
+
+    .usage-shortcuts,
+    .usage-date-inputs {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .usage-date-inputs label {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--neu-text-muted);
+    }
+
+    .usage-date-inputs input[type="date"] {
+      padding: 0.45rem 0.65rem;
+      border: 1px solid rgba(148, 163, 184, 0.4);
+      border-radius: var(--neu-radius-inner);
+      background: var(--neu-bg);
+      color: var(--neu-text-primary);
+      box-shadow: var(--neu-inset);
+    }
+
+    .btn-filter,
+    .btn-filter-apply,
+    .btn-export {
+      padding: 0.5rem 0.9rem;
+      border: none;
+      border-radius: var(--neu-radius-inner);
+      cursor: pointer;
+      font-size: 0.875rem;
+      font-weight: 600;
+      transition: all 0.2s ease;
+      box-shadow: var(--neu-extruded-sm);
+    }
+
+    .btn-filter {
+      background: var(--neu-bg);
+      color: var(--neu-text-primary);
+    }
+
+    .btn-filter-apply {
+      background: var(--neu-accent);
+      color: #fff;
+    }
+
+    .btn-export {
+      background: var(--neu-accent-secondary);
+      color: #fff;
+    }
+
+    .btn-export:disabled,
+    .btn-filter-apply:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .usage-summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 0.75rem;
+      margin-bottom: 1rem;
+    }
+
+    .usage-metric {
+      padding: 0.75rem 1rem;
+      border-radius: var(--neu-radius-inner);
+      background: var(--neu-bg);
+      box-shadow: var(--neu-inset);
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+
+    .usage-metric-label {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--neu-text-muted);
+    }
+
+    .usage-metric-value {
+      font-size: 1.25rem;
+      color: var(--neu-text-primary);
+    }
+
+    .usage-table-wrapper {
+      max-height: 420px;
+      overflow-y: auto;
+    }
+
+    .usage-term {
+      max-width: 280px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
     @media (max-width: 768px) {
       .page-container {
         padding: 1rem;
@@ -577,10 +994,32 @@ import { Observable } from 'rxjs';
 export class OrganizationAccountComponent implements OnInit {
   private organizationAccountService = inject(OrganizationAccountService);
   private authService = inject(AuthService);
+  private editionService = inject(EditionService);
+  private licenseApiService = inject(LicenseApiService);
   private fb = inject(FormBuilder);
+
+  isLocalMode = () => this.editionService.isLocalMode();
+  aiProviderLabel = () => this.editionService.aiProviderLabel();
 
   organization: OrganizationInfo | null = null;
   collaborators: OrganizationCollaborator[] = [];
+  licenseStatus: LicenseStatus | null = null;
+  activatingLicense = false;
+  licenseActivateSuccess = '';
+  licenseActivateError = '';
+
+  usageLogsResponse: OrganizationUsageLogsResponse | null = null;
+  loadingUsageLogs = false;
+  usageLogsError = '';
+  usageStartDate = '';
+  usageEndDate = '';
+
+  licenseForm: FormGroup = this.fb.group({
+    token: ['', [Validators.required]]
+  });
+
+  createdCredentials: { username: string; temporaryPassword: string } | null = null;
+  credentialsCopied = false;
 
   inviteForm: FormGroup = this.fb.group({
     email: ['', [Validators.required, Validators.email]],
@@ -600,8 +1039,219 @@ export class OrganizationAccountComponent implements OnInit {
       if (isOrg) {
         this.loadOrganization();
         this.loadCollaborators();
+        if (this.isLocalMode()) {
+          this.loadLicenseStatus();
+        }
       }
     });
+  }
+
+  loadLicenseStatus(): void {
+    this.licenseApiService.getStatus().subscribe({
+      next: (status) => {
+        this.licenseStatus = status;
+        if (!this.usageStartDate || !this.usageEndDate) {
+          if (status.quotaMode === 'PACK' && status.packStartedAt) {
+            this.usageStartDate = status.packStartedAt.slice(0, 10);
+            this.usageEndDate = this.toIsoDate(new Date());
+          } else {
+            this.initCurrentMonthDates();
+          }
+        }
+        this.loadUsageLogs();
+      },
+      error: (err) => {
+        console.error('Erreur lors du chargement du statut de licence', err);
+      }
+    });
+  }
+
+  activateLicense(): void {
+    if (this.licenseForm.invalid) {
+      return;
+    }
+    this.activatingLicense = true;
+    this.licenseActivateSuccess = '';
+    this.licenseActivateError = '';
+    const token = (this.licenseForm.value.token || '').trim();
+    this.licenseApiService.activateLicense(token).subscribe({
+      next: (status) => {
+        this.activatingLicense = false;
+        this.licenseStatus = status;
+        this.licenseActivateSuccess = 'Licence activée avec succès.';
+        this.licenseForm.reset();
+        this.loadOrganization();
+        if (status.quotaMode === 'PACK' && status.packStartedAt) {
+          this.usageStartDate = status.packStartedAt.slice(0, 10);
+          this.usageEndDate = this.toIsoDate(new Date());
+        }
+        this.loadUsageLogs();
+      },
+      error: (error) => {
+        this.activatingLicense = false;
+        this.licenseActivateError = error?.error?.message || 'Clé de licence invalide.';
+      }
+    });
+  }
+
+  getActiveQuotaLimit(): number | null {
+    if (!this.licenseStatus) {
+      return null;
+    }
+    return this.licenseStatus.totalQuota ?? this.licenseStatus.monthlyQuota ?? null;
+  }
+
+  packProgressPercent(): number {
+    const limit = this.getActiveQuotaLimit();
+    if (!limit || limit <= 0) {
+      return 0;
+    }
+    const used = this.licenseStatus?.creditsUsed ?? 0;
+    return Math.min(100, Math.round((used / limit) * 100));
+  }
+
+  isLowBalance(): boolean {
+    const limit = this.getActiveQuotaLimit();
+    const remaining = this.licenseStatus?.creditsRemaining;
+    if (limit == null || remaining == null || remaining <= 0) {
+      return false;
+    }
+    return this.packProgressPercent() >= 80 || remaining <= 10;
+  }
+
+  formatQuotaMode(mode?: string | null): string {
+    if (mode === 'PACK') {
+      return 'Pack prépayé cumulé';
+    }
+    if (mode === 'MONTHLY') {
+      return 'Quota mensuel';
+    }
+    return 'Illimité';
+  }
+
+  setPeriodPack(): void {
+    if (this.licenseStatus?.packStartedAt) {
+      this.usageStartDate = this.licenseStatus.packStartedAt.slice(0, 10);
+    } else {
+      this.usageStartDate = '2020-01-01';
+    }
+    this.usageEndDate = this.toIsoDate(new Date());
+    this.loadUsageLogs();
+  }
+
+  setPeriodCurrentMonth(): void {
+    this.initCurrentMonthDates();
+    this.loadUsageLogs();
+  }
+
+  setPeriodAll(): void {
+    this.usageStartDate = '2020-01-01';
+    this.usageEndDate = this.toIsoDate(new Date());
+    this.loadUsageLogs();
+  }
+
+  loadUsageLogs(): void {
+    if (!this.usageStartDate || !this.usageEndDate) {
+      this.initCurrentMonthDates();
+    }
+    this.loadingUsageLogs = true;
+    this.usageLogsError = '';
+    this.organizationAccountService.getOrganizationUsageLogs(this.usageStartDate, this.usageEndDate).subscribe({
+      next: (res) => {
+        this.usageLogsResponse = res;
+        this.loadingUsageLogs = false;
+      },
+      error: (err) => {
+        this.loadingUsageLogs = false;
+        this.usageLogsError = err?.error?.message || 'Impossible de charger le relevé de consommation.';
+      }
+    });
+  }
+
+  computeTotalTokens(): number {
+    if (!this.usageLogsResponse?.usageLogs) {
+      return 0;
+    }
+    return this.usageLogsResponse.usageLogs.reduce((sum, item) => sum + (item.tokensUsed || 0), 0);
+  }
+
+  formatEndpointLabel(endpoint: string): string {
+    if (!endpoint) {
+      return '-';
+    }
+    if (endpoint.includes('batch-search')) {
+      return 'Batch (lots)';
+    }
+    if (endpoint.includes('positions10') || endpoint.includes('positions-nationales')) {
+      return 'Recherche P10 (IA)';
+    }
+    if (endpoint.includes('positions6')) {
+      return 'Recherche HS6 (IA)';
+    }
+    if (endpoint.includes('positions4')) {
+      return 'Recherche HS4 (IA)';
+    }
+    if (endpoint.includes('decode')) {
+      return 'Décodage (inclus)';
+    }
+    return endpoint;
+  }
+
+  exportUsageCsv(): void {
+    if (!this.usageLogsResponse || this.usageLogsResponse.usageLogs.length === 0) {
+      return;
+    }
+    const header = 'Date;Collaborateur;Operation;Designation / Lot;Credits;Tokens';
+    const escapeCsv = (val: unknown): string => {
+      const str = String(val ?? '').replace(/\r?\n/g, ' ').replace(/"/g, '""');
+      return `"${str}"`;
+    };
+    const rows = this.usageLogsResponse.usageLogs.map(item => [
+      escapeCsv(item.timestamp),
+      escapeCsv(item.collaboratorName),
+      escapeCsv(this.formatEndpointLabel(item.endpoint)),
+      escapeCsv(item.searchTerm || ''),
+      item.credits ?? 0,
+      item.tokensUsed ?? 0
+    ].join(';'));
+
+    const csvContent = '\uFEFF' + [header, ...rows].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const startTag = this.usageStartDate || 'debut';
+    const endTag = this.usageEndDate || 'fin';
+    link.setAttribute('href', url);
+    link.setAttribute('download', `tci-consommation-${startTag}_${endTag}.csv`);
+    link.style.visibility = 'hidden';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  private initCurrentMonthDates(): void {
+    const now = new Date();
+    const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
+    this.usageStartDate = this.toIsoDate(firstDay);
+    this.usageEndDate = this.toIsoDate(now);
+  }
+
+  private toIsoDate(d: Date): string {
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  copyCredentials(): void {
+    if (!this.createdCredentials) return;
+    const text = `Identifiant : ${this.createdCredentials.username}\nMot de passe temporaire : ${this.createdCredentials.temporaryPassword}`;
+    if (navigator?.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        this.credentialsCopied = true;
+      }).catch(() => {});
+    }
   }
 
   loadOrganization(): void {
@@ -635,6 +1285,8 @@ export class OrganizationAccountComponent implements OnInit {
 
     this.inviteSuccess = '';
     this.inviteError = '';
+    this.createdCredentials = null;
+    this.credentialsCopied = false;
 
     if (this.organization && this.inviteForm.value.email && this.organization.email &&
         this.inviteForm.value.email.toLowerCase() === this.organization.email.toLowerCase()) {
@@ -652,7 +1304,13 @@ export class OrganizationAccountComponent implements OnInit {
     this.organizationAccountService.inviteCollaborator(this.inviteForm.value).subscribe({
       next: (response) => {
         this.inviting = false;
-        this.inviteSuccess = response.message || 'Invitation envoyée.';
+        this.inviteSuccess = response.message || (this.isLocalMode() ? 'Collaborateur créé.' : 'Invitation envoyée.');
+        if (response.directCreated && response.username && response.temporaryPassword) {
+          this.createdCredentials = {
+            username: response.username,
+            temporaryPassword: response.temporaryPassword
+          };
+        }
         this.inviteForm.reset();
         this.loadCollaborators();
       },

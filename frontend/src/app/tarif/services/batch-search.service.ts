@@ -131,15 +131,47 @@ export class BatchSearchService {
 
   /**
    * Parse le contenu JSON d'un résultat de batch.
-   * @param content Le contenu JSON en string
-   * @returns Les codes HS parsés ou null en cas d'erreur
+   * Supporte un tableau direct `[...]`, une enveloppe objet `{"items": [...]}`
+   * (format JSON mode OpenAI / Ollama / Anthropic), un objet unique `{"code": "..."}`
+   * ainsi que les blocs markdown ```json ... ```.
    */
-  parseResultContent(content: string): any[] | null {
+  parseResultContent(content: string): any[] {
+    if (!content || typeof content !== 'string') {
+      return [];
+    }
     try {
-      return JSON.parse(content);
+      let cleaned = content.trim();
+      while (cleaned.startsWith('`')) {
+        cleaned = cleaned.slice(1).trim();
+      }
+      while (cleaned.endsWith('`')) {
+        cleaned = cleaned.slice(0, -1).trim();
+      }
+      if (cleaned.toLowerCase().startsWith('json')) {
+        cleaned = cleaned.slice(4).trim();
+      }
+
+      const parsed = JSON.parse(cleaned);
+      if (Array.isArray(parsed)) {
+        return parsed;
+      }
+      if (parsed && typeof parsed === 'object') {
+        if (Array.isArray(parsed.items)) {
+          return parsed.items;
+        }
+        for (const value of Object.values(parsed)) {
+          if (Array.isArray(value)) {
+            return value;
+          }
+        }
+        if (typeof parsed.code === 'string' && parsed.code.trim().length > 0) {
+          return [parsed];
+        }
+      }
+      return [];
     } catch (e) {
       console.error('Erreur lors du parsing du contenu:', e);
-      return null;
+      return [];
     }
   }
 
@@ -184,6 +216,10 @@ export class BatchSearchService {
       errorMessage = 'Accès refusé. Vous n\'avez pas les permissions nécessaires.';
     } else if (error.status === 404) {
       errorMessage = 'Batch introuvable ou résultats non disponibles.';
+    } else if (error.status === 429) {
+      errorMessage = error.error?.message || 'Solde de crédits insuffisant ou pack épuisé.';
+    } else if (error.status === 503) {
+      errorMessage = error.error?.message || 'Service temporairement indisponible.';
     } else if (error.status >= 500) {
       errorMessage = 'Erreur serveur. Veuillez réessayer plus tard.';
     } else if (error.error) {

@@ -4,6 +4,7 @@ import { Router, RouterLink } from '@angular/router';
 import { combineLatest, of } from 'rxjs';
 import { catchError, distinctUntilChanged, map, switchMap } from 'rxjs/operators';
 import { AuthService } from '../../core/services/auth.service';
+import { EditionService } from '../../core/services/edition.service';
 import { OrganizationAccountService } from '../../core/services/organization-account.service';
 import { SearchStateService, TariffZone } from '../../tarif/services/search-state.service';
 import { environment } from '../../../environments/environment';
@@ -64,10 +65,16 @@ import { environment } from '../../../environments/environment';
               <strong>décodage</strong> et de <strong>comparaison</strong> restent en accès libre.
             </span>
             @if (isOrganizationAccount$ | async) {
-              <span class="quota-links">
-                <a routerLink="/organization/stats">Choisir un plan</a>
-                <a routerLink="/organization/quote-requests">Demander un devis</a>
-              </span>
+              @if (isLocalMode()) {
+                <span class="quota-links">
+                  <a routerLink="/organization/account">Gérer la licence</a>
+                </span>
+              } @else {
+                <span class="quota-links">
+                  <a routerLink="/organization/stats">Choisir un plan</a>
+                  <a routerLink="/organization/quote-requests">Demander un devis</a>
+                </span>
+              }
             }
           </div>
         }
@@ -180,6 +187,7 @@ import { environment } from '../../../environments/environment';
       <footer class="home-footer">
         <p>Développement d'applications pour les entreprises — Auto-entreprise Hamroun<br>
         Contact : mohhamroun&#64;gmail.com · WhatsApp : +213 5 60 96 80 66</p>
+        <span class="edition-tag">TCI · {{ isLocalMode() ? 'Local (' + aiProviderLabel() + ')' : appEdition() }}</span>
       </footer>
     </div>
   `,
@@ -540,6 +548,14 @@ import { environment } from '../../../environments/environment';
 
     .home-footer p { margin: 0; font-size: 0.8rem; color: #64748B; line-height: 1.6; }
 
+    .edition-tag {
+      display: inline-block;
+      margin-top: 0.45rem;
+      font-family: var(--font-mono, monospace);
+      font-size: 0.72rem;
+      color: #64748B;
+    }
+
     @media (max-width: 860px) {
       .trichotomy-grid { grid-template-columns: 1fr; }
     }
@@ -547,11 +563,15 @@ import { environment } from '../../../environments/environment';
 })
 export class HomeComponent {
   private authService = inject(AuthService);
+  private editionService = inject(EditionService);
   private organizationAccountService = inject(OrganizationAccountService);
   private state = inject(SearchStateService);
   private router = inject(Router);
 
   isBetaMode = environment.betaMode === true;
+  appEdition = this.editionService.edition;
+  isLocalMode = () => this.editionService.isLocalMode();
+  aiProviderLabel = () => this.editionService.aiProviderLabel();
 
   isAuthenticated$ = this.authService.isAuthenticated();
   isOrganizationAccount$ = this.authService.isOrganizationAccount();

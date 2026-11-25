@@ -49,7 +49,12 @@ export interface InviteCollaboratorRequest {
 
 export interface InviteCollaboratorResponse {
   message: string;
-  tokenExpiresAt: string;
+  tokenExpiresAt?: string | null;
+  directCreated?: boolean;
+  username?: string | null;
+  collaboratorEmail?: string | null;
+  temporaryPassword?: string | null;
+  mustChangePassword?: boolean | null;
 }
 
 export interface OrganizationUsageLog {
@@ -62,6 +67,7 @@ export interface OrganizationUsageLog {
   tokenCostUsd: number | null;
   totalCostUsd: number | null;
   baseCostUsd: number | null;
+  credits?: number | null;
   timestamp: string;
 }
 
@@ -71,6 +77,7 @@ export interface OrganizationUsageLogsResponse {
   startDate: string;
   endDate: string;
   totalRequests: number;
+  totalCredits?: number | null;
   usageLogs: OrganizationUsageLog[];
 }
 
@@ -80,6 +87,16 @@ export interface OrganizationStatus {
   trialPermanentlyExpired?: boolean | null;
   trialExpiresAt?: string | null;
   hasPricingPlan: boolean;
+  licenseValid?: boolean | null;
+  licenseState?: string | null;
+  licenseExpiresAt?: string | null;
+  licensePlanName?: string | null;
+  licenseMessage?: string | null;
+  totalQuota?: number | null;
+  quotaMode?: string | null;
+  creditsUsed?: number | null;
+  creditsRemaining?: number | null;
+  quotaExhausted?: boolean | null;
 }
 
 @Injectable({

@@ -2,19 +2,21 @@ import { CanActivateFn, Router } from '@angular/router';
 import { inject } from '@angular/core';
 import { OrganizationAccountService } from '../services/organization-account.service';
 import { AuthService } from '../services/auth.service';
+import { EditionService } from '../services/edition.service';
 import { environment } from '../../../environments/environment';
 import { catchError, combineLatest, map, of, switchMap, take } from 'rxjs';
 
 /**
  * Guard qui bloque la navigation si l'organisation ne peut plus faire de requêtes.
- * - BETA_MODE=true  → redirige vers /access-expired
- * - BETA_MODE=false → redirige vers /choose-plan
+ * - Edition locale ou BETA_MODE=true → redirige vers /access-expired
+ * - BETA_MODE=false (SaaS) → redirige vers /choose-plan
  *
  * Ne s'applique qu'aux comptes ORGANIZATION et COLLABORATOR.
  * Exclure ce guard sur : /choose-plan, /access-expired, /auth/**, /admin/**
  */
 export const planRequiredGuard: CanActivateFn = () => {
   const authService = inject(AuthService);
+  const editionService = inject(EditionService);
   const orgAccountService = inject(OrganizationAccountService);
   const router = inject(Router);
 
@@ -38,7 +40,9 @@ export const planRequiredGuard: CanActivateFn = () => {
         map(status => {
           if (status.canMakeRequests) return true;
 
-          const redirectTo = environment.betaMode ? '/access-expired' : '/choose-plan';
+          const redirectTo = (editionService.isLocalMode() || environment.betaMode)
+            ? '/access-expired'
+            : '/choose-plan';
           router.navigate([redirectTo]);
           return false;
         }),

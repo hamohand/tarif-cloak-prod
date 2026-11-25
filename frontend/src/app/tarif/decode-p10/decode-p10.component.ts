@@ -2,7 +2,7 @@ import { Component, inject, OnDestroy, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { OAuthService } from 'angular-oauth2-oidc';
+import { AuthService } from '../../core/services/auth.service';
 import { Subscription } from 'rxjs';
 import { DecodeCodeItem, DecodeResult, Hs6ComparisonResult, SearchService } from '../services/search.service';
 import { SearchStateService, TariffZone } from '../services/search-state.service';
@@ -816,7 +816,7 @@ export class DecodeP10Component implements OnInit, OnDestroy {
   private readonly decodeExamplesEu = ['0101.21.00', '0804.10.00', '870380'];
 
   private searchService = inject(SearchService);
-  private oauthService = inject(OAuthService);
+  private authService = inject(AuthService);
   private state = inject(SearchStateService);
   private zoneSub?: Subscription;
   private compareSub?: Subscription;
@@ -824,7 +824,7 @@ export class DecodeP10Component implements OnInit, OnDestroy {
   guestDecodesRemaining$ = this.searchService.guestDecodesRemaining$;
 
   get isAuthenticated(): boolean {
-    return this.oauthService.hasValidAccessToken();
+    return this.authService.isTokenValid();
   }
 
   get decodeExamples(): string[] {
@@ -982,8 +982,8 @@ export class DecodeP10Component implements OnInit, OnDestroy {
       },
       error: (err) => {
         this.error = err.message || 'Une erreur est survenue.';
-        if (err.status === 401 && this.oauthService.hasValidAccessToken()) {
-          this.oauthService.logOut();
+        if (err.status === 401 && this.authService.isTokenValid()) {
+          this.authService.logout();
         }
         this.isLoading = false;
       }
@@ -1016,8 +1016,8 @@ export class DecodeP10Component implements OnInit, OnDestroy {
       },
       error: (err) => {
         this.compareError = err.message || 'Impossible de comparer ce code.';
-        if (err.status === 401 && this.oauthService.hasValidAccessToken()) {
-          this.oauthService.logOut();
+        if (err.status === 401 && this.authService.isTokenValid()) {
+          this.authService.logout();
         }
         this.compareLoading = false;
       }

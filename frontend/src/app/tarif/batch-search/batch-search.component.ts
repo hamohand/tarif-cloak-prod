@@ -1,6 +1,7 @@
-import { Component, OnInit, OnDestroy } from '@angular/core';
+import { Component, OnInit, OnDestroy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { EditionService } from '../../core/services/edition.service';
 import {
   BatchSearchService,
   SearchItem,
@@ -46,6 +47,16 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
 
   // Subscriptions pour le polling
   private pollingSubscriptions: Map<string, Subscription> = new Map();
+  private parsedContentCache: Map<string, any[]> = new Map();
+  private editionService = inject(EditionService);
+
+  get isLocalMode(): boolean {
+    return this.editionService.isLocalMode();
+  }
+
+  get maxBatchItems(): number {
+    return this.isLocalMode ? 300 : 1000;
+  }
 
   constructor(private batchSearchService: BatchSearchService) {}
 
@@ -55,6 +66,11 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
 
     // Reprendre le polling pour les batches en cours
     this.resumePollingForInProgressBatches();
+
+    // Pré-sélectionner le batch le plus récent (et charger ses résultats s'il est terminé)
+    if (this.batches.length > 0 && !this.selectedBatch) {
+      this.selectBatch(this.batches[0]);
+    }
   }
 
   ngOnDestroy(): void {
@@ -138,8 +154,8 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
       return;
     }
 
-    if (searchTerms.length > 1000) {
-      alert('Maximum 1000 recherches par batch. Veuillez réduire la liste.');
+    if (searchTerms.length > this.maxBatchItems) {
+      alert(`Maximum ${this.maxBatchItems} recherches par batch. Veuillez réduire la liste.`);
       return;
     }
 
@@ -279,7 +295,8 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
       return;
     }
 
-    const subscription = this.batchSearchService.pollBatchStatus(batchId, 30000).subscribe({
+    const pollIntervalMs = this.isLocalMode ? 5000 : 30000;
+    const subscription = this.batchSearchService.pollBatchStatus(batchId, pollIntervalMs).subscribe({
       next: (status) => {
         const batch = this.batches.find(b => b.batchId === batchId);
         if (batch) {
@@ -325,10 +342,20 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Parse le contenu d'un résultat JSON.
+   * Parse le contenu d'un résultat JSON (avec mémoïsation pour éviter le re-rendu *ngFor).
    */
   parseResultContent(content: string): any[] {
-    return this.batchSearchService.parseResultContent(content) || [];
+    if (!content) {
+      return [];
+    }
+    const cached = this.parsedContentCache.get(content);
+    if (cached) {
+      return cached;
+    }
+    const parsed = this.batchSearchService.parseResultContent(content);
+    const list = Array.isArray(parsed) ? parsed : [];
+    this.parsedContentCache.set(content, list);
+    return list;
   }
 
   /**
@@ -432,17 +459,29 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
 
       if (result.resultType === 'succeeded' && result.content) {
         const codes = this.parseResultContent(result.content);
-        codes.forEach(code => {
+        if (codes.length > 0) {
+          codes.forEach(code => {
+            csvLines.push([
+              result.customId,
+              `"${searchTerm.replace(/"/g, '""')}"`,
+              'Succès',
+              `"${String(code?.code || '').replace(/"/g, '""')}"`,
+              `"${String(code?.justification || '').replace(/"/g, '""')}"`,
+              result.inputTokens || 0,
+              result.outputTokens || 0
+            ].join(','));
+          });
+        } else {
           csvLines.push([
             result.customId,
-            `"${searchTerm.replace(/"/g, '""')}"`, // Échapper les guillemets pour CSV
-            'Succès',
-            code.code || '',
-            `"${(code.justification || '').replace(/"/g, '""')}"`, // Échapper les guillemets
+            `"${searchTerm.replace(/"/g, '""')}"`,
+            'Aucun résultat',
+            '',
+            '',
             result.inputTokens || 0,
             result.outputTokens || 0
           ].join(','));
-        });
+        }
       } else {
         csvLines.push([
           result.customId,
@@ -467,5 +506,6 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 }

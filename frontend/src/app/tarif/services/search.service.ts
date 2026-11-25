@@ -277,7 +277,7 @@ export class SearchService {
         errorMessage = 'Quota de crédits épuisé. Veuillez renouveler votre plan ou choisir un autre plan.';
       }
     } else if (error.status === 503) {
-      errorMessage = backendMessage || 'Service de vérification des quotas temporairement indisponible. Réessayez dans un instant.';
+      errorMessage = backendMessage || 'Service de recherche temporairement indisponible. Réessayez dans un instant.';
     } else if (error.status === 404) {
       errorMessage = backendMessage || 'Code douanier introuvable dans la nomenclature.';
     } else if (error.status === 400) {
