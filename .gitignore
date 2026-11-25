@@ -34,9 +34,18 @@ node_modules/
 .env
 .env.*
 .old.env*
+*.env
 # Gabarits sans secrets (versionnés)
 !.env.example
+!.env.local.example
+!install-client/windows/.env.client.template
 tarif-cloak-prod
+
+# Sauvegardes locales PostgreSQL et packages clients générés
+backups/
+install-client/windows/tci-local.zip
+TCI-Installation*.zip
+install-client/**/*.env
 # ========================
 # Données tarifaires (PDFs sources — trop volumineux pour git)
 # ========================

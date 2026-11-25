@@ -1,0 +1,196 @@
+# ===============================================================
+# DOCKER COMPOSE — TCI ÉDITION LOCALE (4 conteneurs)
+# Orchestration via .\start.bat -Local (Windows) ou docker compose -f docker-compose.local.yml --env-file .env.local up -d --build
+#
+# Architecture minimale :
+#   1. app-db          (PostgreSQL 16 + nomenclatures DZ/UE + utilisateurs locaux)
+#   2. backend         (API Spring Boot, JWT HS256 local, licence Ed25519 hors-ligne)
+#   3. search-service  (Recherche IA Ollama / OpenAI / Anthropic + batch PostgreSQL)
+#   4. frontend        (Angular + Nginx + polices WOFF2 embarquées, seul port exposé)
+#
+# Profil optionnel :
+#   --profile ollama   : déploie Ollama en conteneur (utile sous Linux natif)
+# ===============================================================
+
+name: tci-local
+
+services:
+
+  app-db:
+    image: "postgres:${POSTGRES_IMAGE_TAG:-16}"
+    container_name: "${PROJECT_NAME:-tci-local}-app-db"
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-tci_db}"
+      POSTGRES_USER: "${POSTGRES_USER:?POSTGRES_USER doit etre defini dans .env.local}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD doit etre defini dans .env.local}"
+    volumes:
+      - app-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD", "pg_isready", "-h", "localhost", "-U", "${POSTGRES_USER}", "-d", "${POSTGRES_DB:-tci_db}" ]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      - internal
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: "${PROJECT_NAME:-tci-local}-backend"
+    depends_on:
+      app-db:
+        condition: service_healthy
+    environment:
+      BACKEND_INTERNAL_PORT: "8081"
+      SPRING_PROFILES_ACTIVE: "${SPRING_PROFILES_ACTIVE:-local}"
+      DB_SERVICE_NAME: "app-db"
+      POSTGRES_PORT: "${POSTGRES_PORT:-5432}"
+      POSTGRES_DB: "${POSTGRES_DB:-tci_db}"
+      POSTGRES_USER: "${POSTGRES_USER}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
+      # Auth & messaging locaux (sans Keycloak, RabbitMQ ni Redis)
+      AUTH_MODE: "${AUTH_MODE:-local}"
+      JWT_SECRET: "${JWT_SECRET:?JWT_SECRET doit contenir au moins 32 octets dans .env.local}"
+      LOCAL_JWT_EXPIRATION_SECONDS: "${LOCAL_JWT_EXPIRATION_SECONDS:-43200}"
+      MESSAGING_MODE: "${MESSAGING_MODE:-http}"
+      SMTP_ENABLED: "${SMTP_ENABLED:-false}"
+      REGISTRATION_ENABLED: "${REGISTRATION_ENABLED:-false}"
+      DIRECT_COLLABORATOR_CREATION: "${DIRECT_COLLABORATOR_CREATION:-true}"
+      REQUIRE_AUTH_ALL: "${REQUIRE_AUTH_ALL:-true}"
+      # Organisation initiale bootstrappée automatiquement au 1er démarrage
+      BOOTSTRAP_ENABLED: "${BOOTSTRAP_ENABLED:-true}"
+      ORG_NAME: "${ORG_NAME:-Entreprise Locale DZ}"
+      ORG_EMAIL: "${ORG_EMAIL:-admin@local.dz}"
+      ORG_PASSWORD: "${ORG_PASSWORD:-AdminLocal2026!}"
+      ORG_ADDRESS: "${ORG_ADDRESS:-Alger, Algerie}"
+      ORG_PHONE: "${ORG_PHONE:-+21321000000}"
+      ORG_ACTIVITY_DOMAIN: "${ORG_ACTIVITY_DOMAIN:-Transit et Commerce International}"
+      # Licence Ed25519 hors-ligne
+      BOX_ID: "${BOX_ID:-box-local-dz}"
+      LICENSE_ENABLED: "${LICENSE_ENABLED:-true}"
+      LICENSE_PUBLIC_KEY: "${LICENSE_PUBLIC_KEY:?LICENSE_PUBLIC_KEY doit etre defini dans .env.local}"
+      LICENSE_TOKEN: "${LICENSE_TOKEN:-}"
+      LICENSE_FILE: "${LICENSE_FILE:-/data/license/license.jwt}"
+      LICENSE_HEARTBEAT_URL: "${LICENSE_HEARTBEAT_URL:-}"
+      LICENSE_HEARTBEAT_INTERVAL_MS: "${LICENSE_HEARTBEAT_INTERVAL_MS:-43200000}"
+      OFFLINE_GRACE_DAYS: "${OFFLINE_GRACE_DAYS:-30}"
+      # IA & CORS LAN HTTP
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      OLLAMA_API_KEY: "${OLLAMA_API_KEY:-}"
+      OLLAMA_BASE_URL: "${OLLAMA_BASE_URL:-http://host.docker.internal:11434}"
+      FRONTEND_URL: "${FRONTEND_URL:-http://localhost:${APP_PORT:-8088}}"
+      CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-http://localhost:*,http://127.0.0.1:*,http://192.168.*:*,http://10.*:*,http://172.*:*}"
+      DEFAULT_PLAN_NAME: "${DEFAULT_PLAN_NAME:-Local}"
+      JAVA_TOOL_OPTIONS: "${BACKEND_JAVA_OPTS:--Xms128m -Xmx512m}"
+    volumes:
+      - license-data:/data/license
+    healthcheck:
+      test: [ "CMD", "wget", "-q", "--spider", "http://localhost:8081/health" ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    restart: unless-stopped
+    networks:
+      - internal
+
+  search-service:
+    build:
+      context: ./search-service
+      dockerfile: Dockerfile
+    container_name: "${PROJECT_NAME:-tci-local}-search-service"
+    depends_on:
+      app-db:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      SPRING_PROFILES_ACTIVE: "${SPRING_PROFILES_ACTIVE:-local}"
+      DATABASE_URL: "jdbc:postgresql://app-db:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-tci_db}"
+      DATABASE_USERNAME: "${POSTGRES_USER}"
+      DATABASE_PASSWORD: "${POSTGRES_PASSWORD}"
+      AUTH_MODE: "${AUTH_MODE:-local}"
+      JWT_SECRET: "${JWT_SECRET:?JWT_SECRET doit contenir au moins 32 octets dans .env.local}"
+      REQUIRE_AUTH_ALL: "${REQUIRE_AUTH_ALL:-true}"
+      MESSAGING_MODE: "${MESSAGING_MODE:-http}"
+      BACKEND_URL: "http://backend:8081"
+      CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-http://localhost:*,http://127.0.0.1:*,http://192.168.*:*,http://10.*:*,http://172.*:*}"
+      AI_PROVIDER: "${AI_PROVIDER:-ollama}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      OPENAI_MODEL: "${OPENAI_MODEL:-gpt-4.1-mini}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      ANTHROPIC_MODEL: "${ANTHROPIC_MODEL:-claude-sonnet-4-5-20250929}"
+      OLLAMA_BASE_URL: "${OLLAMA_BASE_URL:-http://host.docker.internal:11434}"
+      OLLAMA_API_KEY: "${OLLAMA_API_KEY:-}"
+      OLLAMA_MODEL: "${OLLAMA_MODEL:-qwen2.5:7b}"
+      OLLAMA_NUM_CTX: "${OLLAMA_NUM_CTX:-16384}"
+      OLLAMA_KEEP_ALIVE: "${OLLAMA_KEEP_ALIVE:-24h}"
+      OLLAMA_JSON_MODE: "${OLLAMA_JSON_MODE:-true}"
+      AI_HTTP_READ_TIMEOUT_MS: "${AI_HTTP_READ_TIMEOUT_MS:-180000}"
+      AI_BATCH_LOCAL_MAX_REQUESTS: "${AI_BATCH_LOCAL_MAX_REQUESTS:-300}"
+      AI_BATCH_LOCAL_CONCURRENCY: "${AI_BATCH_LOCAL_CONCURRENCY:-1}"
+      AI_BATCH_LOCAL_LEVEL: "${AI_BATCH_LOCAL_LEVEL:-POSITIONS10}"
+      JAVA_TOOL_OPTIONS: "${SEARCH_JAVA_OPTS:--Xms128m -Xmx512m}"
+    healthcheck:
+      test: [ "CMD", "wget", "-q", "--spider", "http://localhost:8082/actuator/health" ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    restart: unless-stopped
+    networks:
+      - internal
+
+  frontend:
+    container_name: "${PROJECT_NAME:-tci-local}-frontend"
+    build:
+      context: ./frontend
+      args:
+        API_URL: "/api"
+        MARKET_VERSION: "${MARKET_VERSION:-DZ}"
+        BETA_MODE: "false"
+        APP_EDITION: "local"
+        AUTH_MODE: "${AUTH_MODE:-local}"
+        AI_PROVIDER: "${AI_PROVIDER:-ollama}"
+        NGINX_CONF: nginx.local.conf
+    environment:
+      APP_EDITION: "local"
+      AUTH_MODE: "${AUTH_MODE:-local}"
+      AI_PROVIDER: "${AI_PROVIDER:-ollama}"
+    ports:
+      - "${BIND_ADDRESS:-0.0.0.0}:${APP_PORT:-8088}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+      search-service:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - internal
+
+  ollama:
+    profiles: [ "ollama" ]
+    image: ollama/ollama:latest
+    container_name: "${PROJECT_NAME:-tci-local}-ollama"
+    volumes:
+      - ollama-data:/root/.ollama
+    restart: unless-stopped
+    networks:
+      - internal
+
+volumes:
+  app-data:
+    name: "${PROJECT_NAME:-tci-local}-app-data"
+  license-data:
+    name: "${PROJECT_NAME:-tci-local}-license"
+  ollama-data:
+    name: "${PROJECT_NAME:-tci-local}-ollama-data"
+
+networks:
+  internal:
+    driver: bridge

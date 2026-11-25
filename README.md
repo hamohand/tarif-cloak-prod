@@ -4,25 +4,57 @@ Application SaaS de recherche et de décodage de codes de nomenclature douanièr
 
 ## 🚀 Démarrage rapide (commande unifiée)
 
-Depuis la racine du projet (détecte automatiquement Docker natif ou **WSL Ubuntu**, vérifie `.env` et affiche la branche Git active — `saas-dz-ue`, `saas-conference` ou `dz-localization`) :
+Depuis la racine du projet (détecte automatiquement Docker natif ou **WSL Ubuntu**, vérifie `.env` / `.env.local` et affiche la branche Git active) :
 
 ```powershell
+# Édition SaaS par défaut (docker-compose.yml + .env)
 .\start.bat
 # ou :
 .\start.ps1
+
+# Édition Locale 4 conteneurs sans Keycloak/RabbitMQ/Redis (docker-compose.local.yml + .env.local)
+.\start.bat -Local -Build
+# ou :
+.\start.ps1 -Local -Build
 ```
 
 | Option (`start.ps1` / `start.bat`) | Effet |
 |---|---|
-| *(aucune)* | Démarre la pile (`docker compose up -d`) |
+| *(aucune)* | Démarre la pile SaaS (`docker compose up -d`) |
+| `-Local` (`--local`) | Utilise `docker-compose.local.yml` et `.env.local` (crée `.env.local` depuis `.env.local.example` si absent) |
+| `-Ollama` (`--ollama`) | Avec `-Local`, active aussi le conteneur `--profile ollama` (recommandé sous Linux natif) |
+| `-Wsl` (`--wsl`) | Force l'exécution Docker dans WSL Ubuntu (bascule déjà automatique en `-Local` si la pile est dans WSL) |
 | `-Build` (`--build`) | Reconstruit les images avant démarrage (`up -d --build`) |
 | `-Service <nom>` (`--service <nom>`) | Cible un seul service (`backend`, `search-service`, `frontend`...) |
-| `-Profile <nom>` (`--profile <nom>`) | Active un profil Compose (`keycloak`, `mailpit`, `proxy`) |
-| `-Stop` (`--stop`) | Arrête la pile (`docker compose down`) |
+| `-Profile <nom>` (`--profile <nom>`) | Active un profil Compose (`keycloak`, `mailpit`, `proxy`, `ollama`) |
+| `-Stop` (`--stop`) | Arrête la pile (`docker compose down` ; ajouter `-Local` pour la pile locale) |
 | `-Logs` (`--logs`) | Suit les logs en temps réel (`docker compose logs -f`) |
 | `-Status` (`--status`) | Affiche l'état des conteneurs (`docker compose ps`) |
+| `-Backup` (`--backup`) | Sauvegarde PostgreSQL locale dans `backups/` |
+| `-Restore <fichier.sql>` (`--restore <fichier.sql>`) | Restaure une sauvegarde PostgreSQL locale |
 | `-Menu` (`--menu`) | Affiche un menu interactif numéroté |
 | `-Help` (`--help`, `-h`) | Affiche l'aide |
+
+### Édition Locale (PC unique & réseau local LAN HTTP)
+
+L'édition locale déploie **4 conteneurs** (`app-db`, `backend`, `search-service`, `frontend`) sans Keycloak, RabbitMQ ni Redis, avec authentification JWT HS256 locale, licences Ed25519 hors-ligne (`TCI1...`), packs de crédits prépayés cumulés (`totalQuota`), relevé de consommation exportable en CSV et polices WOFF2 embarquées (`http://localhost:8088` ou `http://<IP_DU_PC>:8088` sur le LAN). Les comptes utilisateurs et historiques restent 100 % stockés sur le poste client, selon deux formules configurables dans `.env.local` :
+- **« Local + IA en ligne »** : PC standard, seules les désignations sortent (`AI_PROVIDER=openai` ou `anthropic`).
+- **« Local souverain »** : une machine GPU sur le réseau du client, rien ne sort, ou bien un serveur GPU hébergé en Algérie (`AI_PROVIDER=ollama`, `OLLAMA_BASE_URL` LAN ou serveur `.dz` + `OLLAMA_API_KEY` optionnelle).
+
+Barème local : Décodage P10 DGD = **0 crédit** (inclus dans le socle annuel) · Recherche IA = **2 crédits** · Batch = **1 crédit/article**.
+
+- Guide complet : [docs/LOCAL_EDITION_GUIDE.md](docs/LOCAL_EDITION_GUIDE.md)
+- Kit & formulaires d'installation chez un client (Windows WSL2 / Linux, modèle FRIDA) : [install-client/README.md](install-client/README.md) · [install-client/documentation/PROCEDURE_INSTALLATION_POSTE.md](install-client/documentation/PROCEDURE_INSTALLATION_POSTE.md)
+
+```powershell
+# Côté éditeur : générer une licence client TCI1 (formulaire graphique + coffre Ed25519)
+.\install-client\editeur\Generer-Licence.bat
+
+# Construire l'archive universelle TCI-Installation.zip (formulaire graphique client au lancement)
+.\install-client\editeur\Construire-Zip.bat
+# ou en CLI :
+powershell -ExecutionPolicy Bypass -File install-client\documentation\construire_package.ps1
+```
 
 ## Table des matières
 
@@ -242,6 +274,8 @@ docker compose logs -f search-service
 
 | Fichier | Contenu |
 | --- | --- |
+| [docs/LOCAL_EDITION_GUIDE.md](docs/LOCAL_EDITION_GUIDE.md) | Guide complet de l'édition locale 4 conteneurs (WSL2, LAN, Ollama, backup) |
+| [docs/PRODUCT_EDITIONS_ROADMAP.md](docs/PRODUCT_EDITIONS_ROADMAP.md) | Organisation des éditions SaaS et Locale |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Architecture détaillée, modèle de données, flux |
 | [CONFIGURATION.md](CONFIGURATION.md) | Toutes les variables d'environnement |
 | [search-service/BATCH_API_GUIDE.md](search-service/BATCH_API_GUIDE.md) | Guide de l'API batch |

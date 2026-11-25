@@ -17,14 +17,17 @@ Les utilisateurs soumettent des termes de recherche, l'IA retourne les codes HS 
 
 ```
 tci/
-├── backend/            # API REST principale (organisations, plans, paiements, décodage, devis)
-├── frontend/           # Application Angular 20 (nginx.conf unique)
-├── search-service/     # Microservice IA (classification HS/P10/NC8, batch API)
-├── keycloak/           # Configuration realm Keycloak (realm-export.json & thèmes)
-├── scripts/            # Scripts de sauvegarde et d'import tarifaire
-├── docker-compose.yml  # Orchestration unique de la branche active
-├── .env.example        # Gabarit versionné des variables de la branche active
-└── .env                # Secrets locaux/VPS (ignoré par Git)
+├── backend/                  # API REST principale (organisations, plans, auth locale HS256, licences Ed25519)
+├── frontend/                 # Application Angular 20 (nginx.conf + nginx.local.conf)
+├── search-service/           # Microservice IA (OpenAI / Anthropic / Ollama, batch API)
+├── keycloak/                 # Configuration realm Keycloak (mode SaaS uniquement)
+├── scripts/                  # Scripts de sauvegarde (backup-local.*) et d'import tarifaire
+├── docker-compose.yml        # Orchestration SaaS (.env)
+├── docker-compose.local.yml  # Orchestration Édition Locale 4 conteneurs (.env.local)
+├── .env.example              # Gabarit SaaS
+├── .env.local.example        # Gabarit Édition Locale (sans secret de production)
+├── start.ps1 / start.bat     # Lanceur unifié (SaaS par défaut, -Local pour édition locale)
+└── .env / .env.local         # Configuration locale (ignorés par Git)
 ```
 
 ## Les 3 branches actives du projet
@@ -35,7 +38,8 @@ L'ancienne distinction `prod` / `staging` est abandonnée (son historique reste 
 | --- | --- | --- |
 | **`saas-dz-ue`** | **SaaS Cloud standard (`DZ` + `UE`)** | Nomenclatures DZ (P10 enrichi DGD) + UE 2026 (NC8), comparateur `DZ ↔ UE`, double marché `DA` (Chargily) / `EUR` (Stripe) + repli facture, devis publics, quotas visiteurs Internet stricts. |
 | **`saas-conference`** | **SaaS Conférence / Démo publique** | Identique à `saas-dz-ue`, avec quotas visiteurs et limites de débit relevés par défaut pour supporter le Wi-Fi NAT partagé d'une salle de conférence et URL Chargily de test par défaut. |
-| **`dz-localization`** | **Box Locale Algérie (100 % sur site)** | Dérivée de `saas-dz-ue` (`V41` licence `Ed25519` hors-ligne `TCI1...`), moteur IA local **Ollama**, Keycloak local sans SMTP externe, polices WOFF2 hors-ligne, HTTPS LAN DNS-01. |
+| **`dz-localization`** | **Box Locale historique (Keycloak)** | Ancienne branche Box 6 conteneurs avec Keycloak local et Let's Encrypt DNS-01. |
+| **Édition Locale unifiée** (`-Local`) | **Box / Poste Local 4 conteneurs** | Intégrée dans le code principal via `docker-compose.local.yml` (`SPRING_PROFILES_ACTIVE=local`, `AUTH_MODE=local`, `MESSAGING_MODE=http`, Flyway `V42`–`V44`) : 4 conteneurs (`app-db`, `backend`, `search-service`, `frontend`), JWT HS256 + `local_users`, batch PostgreSQL `local_batch_jobs`, polices WOFF2 locales, Ollama Windows/WSL2 ou OpenAI/Anthropic. |
 
 ## Commandes clés
 

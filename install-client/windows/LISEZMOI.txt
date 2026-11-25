@@ -1,0 +1,128 @@
+════════════════════════════════════════════════════
+         TCI (Intradia) — Guide d'installation
+    Recherche & Décodage Tarifaire (Édition Locale)
+════════════════════════════════════════════════════
+
+PRÉREQUIS
+─────────
+• Windows 10 (build 19041+) ou Windows 11 (64 bits)
+• 8 Go de RAM minimum (16 Go recommandés)
+• 15 Go d'espace disque libre
+• Connexion Internet (pour l'installation initiale et le mode IA en ligne)
+• Droits administrateur Windows (pour WSL et l'ouverture du pare-feu local)
+
+
+ÉTAPE 1 : Installer TCI Édition Locale
+──────────────────────────────────────
+1. Décompressez l'archive reçue dans un dossier temporaire
+   (ex : C:\TCI ou sur le Bureau).
+
+2. Vous devez avoir dans ce dossier :
+   • Installer-TCI.bat
+   • Installer-TCI.ps1
+   • tci-local.zip
+   • sauvegarder.bat
+   • restaurer.bat
+   • desinstaller.bat
+   • LISEZMOI.txt (ce fichier)
+
+3. Double-cliquez sur « Installer-TCI.bat ».
+
+4. Windows vous demandera d'autoriser les droits administrateur.
+   → Cliquez sur « Oui ».
+
+5. Une fenêtre de configuration s'ouvre automatiquement :
+   • Saisissez le nom de votre entreprise et l'email administrateur
+     (un identifiant boîtier BOX_ID est généré automatiquement et peut
+     être copié en 1 clic si votre fournisseur vous le demande).
+   • Choisissez votre formule IA :
+       - Local + IA en ligne (PC standard, seules les désignations sortent)
+         + votre clé API OpenAI (ou laissez vide pour plus tard)
+       - Local souverain (machine GPU locale ou serveur GPU en Algérie)
+         + l'adresse du serveur Ollama
+   • Collez votre jeton de licence TCI1 (optionnel : peut aussi être
+     activé ensuite dans « Mon organisation »). Le jeton synchronise
+     automatiquement votre BOX_ID et affiche son résumé de validité.
+   • La section « Options avancées » (repliée par défaut) permet en cas
+     de besoin de personnaliser BOX_ID, adresse, téléphone, port HTTP
+     (8088 par défaut) ou nom d'instance.
+   • En cas de mise à jour sur un poste déjà installé, le formulaire se
+     pré-remplit automatiquement et conserve vos mots de passe et données.
+   • Cliquez sur « Lancer l'installation » pour démarrer le déploiement.
+
+6. Au premier lancement, le téléchargement et la construction des services
+   prennent 10 à 20 minutes.
+
+7. Le navigateur s'ouvre automatiquement sur http://localhost:8088
+   (ou le port choisi).
+
+
+VOS IDENTIFIANTS DE CONNEXION
+──────────────────────────────
+À la fin de l'installation, une fenêtre affiche votre email de connexion,
+votre mot de passe et l'identifiant unique de votre boîtier (BOX_ID).
+Ils sont aussi enregistrés dans :
+
+   C:\Users\<votre_nom>\TCI-Local\IDENTIFIANTS.txt
+
+⚠ Ce mot de passe est généré uniquement pour VOTRE poste. Conservez ce
+  fichier en lieu sûr. Dès la première connexion, vous pouvez créer des
+  comptes nominatifs pour vos collaborateurs dans « Mon organisation ».
+
+
+ACTIVATION ET RECHARGE DES PACKS DE CRÉDITS (TCI1)
+──────────────────────────────────────────────────
+• Le Décodage P10 DGD (droits, taxes, formalités) est inclus dans votre
+  socle annuel et consomme 0 crédit.
+• La Recherche IA consomme 2 crédits ; le mode Batch consomme 1 crédit/article.
+• Pour activer ou recharger un pack :
+  1. Connectez-vous avec le compte propriétaire de l'organisation.
+  2. Ouvrez « Mon organisation » (dans la barre de navigation).
+  3. Consultez votre jauge de crédits et l'historique CSV de consommation.
+  4. Lors d'un rachat de pack, collez le nouveau jeton signé TCI1... reçu
+     et cliquez sur « Activer la licence ».
+
+
+UTILISATION QUOTIDIENNE
+───────────────────────
+Deux raccourcis sont créés sur votre Bureau :
+
+• TCI démarre automatiquement à l'ouverture de session Windows
+  (comptez environ 1 minute après l'allumage du PC).
+
+• Si TCI ne répond pas :
+  Double-cliquez sur « Demarrer-TCI » sur le Bureau.
+
+• Pour ARRÊTER TCI (et libérer la RAM) :
+  Double-cliquez sur « Arreter-TCI ». Vos données restent intactes.
+
+• Pour SAUVEGARDER la base de données :
+  Double-cliquez sur « sauvegarder.bat » dans :
+  C:\Users\<votre_nom>\TCI-Local\
+  Copiez régulièrement le dossier backups\tci_backup_... sur une clé USB.
+
+• Pour RESTAURER une sauvegarde :
+  Double-cliquez sur « restaurer.bat » dans C:\Users\<votre_nom>\TCI-Local\
+  et indiquez le nom exact du dossier à rétablir.
+
+⚠ N'utilisez pas « desinstaller.bat » pour un arrêt quotidien : ce script
+  désinstalle les services (utilisez « Arreter-TCI »).
+
+
+ACCÈS DEPUIS D'AUTRES POSTES DE L'ENTREPRISE (RÉSEAU LOCAL)
+──────────────────────────────────────────────────────────
+L'adresse réseau LAN est affichée dans IDENTIFIANTS.txt
+(ex : http://192.168.1.50:8088).
+Vérifiez que votre réseau Windows est sur profil « Privé ».
+Vos collaborateurs accèdent directement à TCI depuis leur navigateur sans
+installer quoi que ce soit sur leur poste.
+
+
+MISE À JOUR DE TCI
+──────────────────
+1. Faites d'abord une sauvegarde avec « sauvegarder.bat ».
+2. Décompressez la nouvelle archive TCI-Installation.zip reçue.
+3. Lancez « Installer-TCI.bat ».
+   → Votre configuration (.env.local), vos utilisateurs, votre licence et
+     vos historiques restent intacts.
+════════════════════════════════════════════════════

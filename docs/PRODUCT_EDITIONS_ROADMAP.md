@@ -22,13 +22,15 @@ docker compose up -d --build
 
 ---
 
-## 2. Les 3 branches actives
+## 2. Les éditions unifiées sur la base de code
 
-| Branche | Édition | Cible & Fonctionnement | Migrations Flyway |
+Le mode d'exécution est piloté par configuration (profil Spring `prod` vs `local`, fichier Compose et variables d'environnement), avec une séquence linéaire commune de migrations Flyway (`V0_1` → `V44`) :
+
+| Mode / Branche | Édition | Cible & Fonctionnement | Migrations Flyway |
 | :--- | :--- | :--- | :--- |
-| **`saas-dz-ue`** | **SaaS Cloud (`DZ` + `UE`)** | Nomenclatures officielles Algérie (P10 DGD enrichie : droits, taxes, formalités) et Union Européenne 2026 (NC8), comparateur `DZ ↔ UE`, double marché `DA` (Chargily) / `EUR` (Stripe) + repli virement/facture, devis publics, encart *Box Locale*, quotas visiteurs Internet stricts (`1` recherche IA / IP / jour). | `V0_1` → `V40` |
-| **`saas-conference`** | **SaaS Conférence / Démo** | Dérivée directe de `saas-dz-ue` partageant **exactement le même fichier `.env`**, avec des quotas visiteurs et limites de débit relevés par défaut (`25` recherches IA / IP / jour, `50` décodages / IP / jour, `50` devis / IP / jour, rate-limit `15`/`40`) pour absorber le Wi-Fi NAT partagé d'une salle de conférence, et l'URL Chargily de test par défaut. | `V0_1` → `V40` |
-| **`dz-localization`** | **Box Locale Algérie (`DZ` souverain sur site)** | Dérivée de `saas-dz-ue` : conserve toutes les nomenclatures enrichies (`DZ` + `UE` + comparateur) en exécution **100 % locale** sur le LAN de l'entreprise (moteur IA **Ollama** interactif & batch, licences hors-ligne `Ed25519` `TCI1...`, création directe des collaborateurs dans Keycloak sans SMTP externe, polices WOFF2 hors-ligne, HTTPS LAN Let's Encrypt DNS-01). | `V0_1` → `V40` + **`V41`** *(table `onprem_license_state`)* |
+| **`saas-dz-ue`** (`docker-compose.yml` + `.env`) | **SaaS Cloud (`DZ` + `UE`)** | Nomenclatures officielles Algérie (P10 DGD enrichie : droits, taxes, formalités) et Union Européenne 2026 (NC8), comparateur `DZ ↔ UE`, double marché `DA` (Chargily) / `EUR` (Stripe) + repli virement/facture, devis publics, authentification Keycloak OIDC, RabbitMQ + Redis. | `V0_1` → `V44` *(tables locales inactives en SaaS)* |
+| **`saas-conference`** | **SaaS Conférence / Démo** | Dérivée de `saas-dz-ue`, quotas visiteurs et limites de débit relevés par défaut pour absorber le Wi-Fi NAT partagé d'une salle de conférence. | `V0_1` → `V44` |
+| **Édition Locale** (`docker-compose.local.yml` + `.env.local`, lancée via `.\start.bat -Local`) | **Installation Locale / LAN HTTP (4 conteneurs)** | Exécution sur poste Windows (Docker WSL2 Ubuntu) ou Linux (`localhost:8088` et LAN `http://<IP_PC>:8088`). Zéro Keycloak, zéro RabbitMQ, zéro Redis : JWT HS256 local (`local_users`), création directe de collaborateurs sans SMTP, licence `Ed25519` hors-ligne `TCI1...` (`onprem_license_state`), batch PostgreSQL (`local_batch_jobs`), polices WOFF2 embarquées et backup PostgreSQL CLI. Deux formules IA : **« Local + IA en ligne »** (PC standard, seules les désignations sortent) ou **« Local souverain »** (machine GPU sur le réseau du client, rien ne sort, ou serveur GPU hébergé en Algérie). | `V0_1` → `V44` |
 
 ---
 
