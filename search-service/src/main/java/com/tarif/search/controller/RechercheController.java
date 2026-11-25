@@ -99,12 +99,13 @@ public class RechercheController {
         boolean searchExecuted = false;
         QuotaCheckResponse quotaCheck = null;
         String currentUserId = getCurrentUserId();
+        String authHeader = getAuthorizationHeader();
         boolean isAuthenticated = currentUserId != null;
         String clientIp = extractClientIp(request);
 
         try {
             if (isAuthenticated) {
-                quotaCheck = checkQuota();
+                quotaCheck = checkQuota(endpoint);
             } else {
                 if (level != SearchLevel.POSITIONS6 && level != SearchLevel.POSITIONS10) {
                     throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentification requise.");
@@ -120,6 +121,13 @@ public class RechercheController {
             }
 
             List<Position> result = searchService.search(termeRecherche, level, zone);
+            Exception technicalError = searchService.getAndClearLastTechnicalError();
+            if ((result == null || result.isEmpty()) && technicalError != null) {
+                log.error("Moteur IA indisponible lors de la recherche '{}': {}", termeRecherche, technicalError.getMessage());
+                throw new ResponseStatusException(
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        buildAiUnavailableMessage(technicalError));
+            }
             searchExecuted = true;
 
             return result != null ? result : new ArrayList<>();
@@ -133,16 +141,40 @@ public class RechercheController {
             log.error("Erreur lors de la recherche: {}", e.getMessage(), e);
             return new ArrayList<>();
         } finally {
+            searchService.clearLastTechnicalError();
             if (searchExecuted) {
-                publishSearchEvent(endpoint, termeRecherche, quotaCheck, currentUserId, clientIp);
+                publishSearchEvent(endpoint, termeRecherche, quotaCheck, currentUserId, clientIp, authHeader);
             }
             aiService.clearCurrentUsage();
         }
     }
 
-    private QuotaCheckResponse checkQuota() {
+    private String buildAiUnavailableMessage(Exception technicalError) {
+        String raw = technicalError != null && technicalError.getMessage() != null
+                ? technicalError.getMessage()
+                : "";
+        String lower = raw.toLowerCase();
+        if (lower.contains("model") && lower.contains("not found")) {
+            return "Moteur IA indisponible : le modèle configuré est introuvable sur le serveur Ollama. Vérifiez OLLAMA_MODEL ou téléchargez le modèle.";
+        }
+        if (lower.contains("401") || lower.contains("403") || lower.contains("unauthorized") || lower.contains("invalid_api_key")) {
+            return "Moteur IA indisponible : clé API manquante ou invalide auprès du fournisseur d'IA.";
+        }
+        if (lower.contains("402") || lower.contains("410") || lower.contains("insufficient_quota")) {
+            return "Moteur IA indisponible : modèle cloud non disponible ou crédit fournisseur épuisé.";
+        }
+        if (lower.contains("timed out") || lower.contains("timeout")) {
+            return "Moteur IA indisponible : délai de réponse dépassé (modèle trop lourd pour ce matériel ou serveur surchargé).";
+        }
+        if (lower.contains("connection refused") || lower.contains("connect") || lower.contains("unreachable")) {
+            return "Moteur IA indisponible : impossible de joindre le service d'IA.";
+        }
+        return "Moteur IA temporairement indisponible. Vérifiez la configuration du fournisseur d'IA.";
+    }
+
+    private QuotaCheckResponse checkQuota(String endpoint) {
         String authHeader = getAuthorizationHeader();
-        QuotaCheckResponse response = backendClient.checkQuota(authHeader);
+        QuotaCheckResponse response = backendClient.checkQuota(authHeader, endpoint, 1);
 
         if (response == null) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
@@ -163,7 +195,7 @@ public class RechercheController {
     }
 
     private void publishSearchEvent(String endpoint, String searchTerm, QuotaCheckResponse quotaCheck,
-                                    String userId, String clientIp) {
+                                    String userId, String clientIp, String authHeader) {
         try {
             UsageInfo usageInfo = aiService.getCurrentUsage();
             if (usageInfo == null) {
@@ -181,7 +213,8 @@ public class RechercheController {
                     endpoint,
                     searchTerm,
                     usageInfo.getTokens(),
-                    cost
+                    cost,
+                    authHeader
             );
         } catch (Exception e) {
             log.warn("Erreur publication événement (non bloquant): {}", e.getMessage());

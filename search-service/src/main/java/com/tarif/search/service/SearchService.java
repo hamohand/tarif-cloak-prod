@@ -33,6 +33,8 @@ public class SearchService {
     private final Position10DzService position10DzService;
     private final TariffPositionService tariffPositionService;
 
+    private static final ThreadLocal<Exception> lastTechnicalError = new ThreadLocal<>();
+
     @Autowired
     public SearchService(
             AiService aiService,
@@ -74,6 +76,7 @@ public class SearchService {
     }
 
     public List<Position> search(String termeRecherche, SearchLevel maxLevel, String zone) {
+        lastTechnicalError.remove();
         String normZone = (zone == null || zone.isBlank()) ? "DZ" : zone.trim().toUpperCase(Locale.ROOT);
         log.info("Recherche cascade pour '{}' (niveau max: {}, zone: {})", termeRecherche, maxLevel, normZone);
 
@@ -299,8 +302,19 @@ public class SearchService {
 
         if (lastException != null) {
             log.error("{} - Toutes les tentatives ont échoué (erreur technique)", niveau);
+            lastTechnicalError.set(lastException);
         }
         return new ArrayList<>();
+    }
+
+    public Exception getAndClearLastTechnicalError() {
+        Exception err = lastTechnicalError.get();
+        lastTechnicalError.remove();
+        return err;
+    }
+
+    public void clearLastTechnicalError() {
+        lastTechnicalError.remove();
     }
 
     private List<Position> sanitizePositions(List<Position> raw, String niveau, String zone) {

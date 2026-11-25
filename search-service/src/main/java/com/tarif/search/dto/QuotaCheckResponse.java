@@ -19,6 +19,9 @@ public class QuotaCheckResponse {
     private Long organizationId;
     private Integer currentUsage;
     private Integer monthlyQuota;
+    private Integer totalQuota;
+    private Integer creditsRemaining;
+    private String quotaMode;
     private BigDecimal payPerRequestPrice;
     private String currency;
     private String message;

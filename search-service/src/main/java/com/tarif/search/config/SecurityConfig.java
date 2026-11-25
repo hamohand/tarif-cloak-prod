@@ -24,26 +24,31 @@ public class SecurityConfig {
     @Value("${cors.allowed-origins:https://hscode.enclume-numerique.com,https://www.hscode.enclume-numerique.com,http://localhost:4200}")
     private String allowedOrigins;
 
+    @Value("${box.require-auth-all:false}")
+    private boolean requireAuthAll;
+
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                        .requestMatchers("/actuator/health/**").permitAll()
-                        .requestMatchers("/actuator/info").permitAll()
-                        .requestMatchers("/swagger-ui/**", "/v3/api-docs/**").permitAll()
-                        .requestMatchers(HttpMethod.GET,
-                                "/recherche/positions10",
-                                "/recherche/positions-nationales",
-                                "/recherche/positions6",
-                                "/recherche/guest-quota"
-                        ).permitAll()
-                        .requestMatchers("/recherche/**").authenticated()
-                        .anyRequest().authenticated()
-                )
+                .authorizeHttpRequests(auth -> {
+                        auth.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                                .requestMatchers("/actuator/health/**").permitAll()
+                                .requestMatchers("/actuator/info").permitAll()
+                                .requestMatchers("/swagger-ui/**", "/v3/api-docs/**").permitAll();
+                        if (!requireAuthAll) {
+                            auth.requestMatchers(HttpMethod.GET,
+                                    "/recherche/positions10",
+                                    "/recherche/positions-nationales",
+                                    "/recherche/positions6",
+                                    "/recherche/guest-quota"
+                            ).permitAll();
+                        }
+                        auth.requestMatchers("/recherche/**").authenticated()
+                                .anyRequest().authenticated();
+                })
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .jwt(jwt -> {})
                 );
@@ -54,7 +59,7 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(Arrays.stream(allowedOrigins.split(","))
+        configuration.setAllowedOriginPatterns(Arrays.stream(allowedOrigins.split(","))
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
                 .toList());

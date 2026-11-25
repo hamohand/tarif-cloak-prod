@@ -51,6 +51,26 @@ spring:
           issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8080/realms/tarif}
           jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8080/realms/tarif/protocol/openid-connect/certs}
 
+auth:
+  mode: ${AUTH_MODE:keycloak}
+
+app:
+  auth:
+    local:
+      jwt-secret: ${JWT_SECRET:}
+
+box:
+  require-auth-all: ${REQUIRE_AUTH_ALL:false}
+
+messaging:
+  mode: ${MESSAGING_MODE:rabbitmq}
+  exchange:
+    search: search-exchange
+  queue:
+    search-completed: search-completed-queue
+  routing-key:
+    search-completed: search.completed
+
 # Configuration OpenFeign
 feign:
   client:
@@ -82,30 +102,25 @@ ai:
     price-output-per-million: ${ANTHROPIC_PRICE_OUTPUT:15.00}
   ollama:
     base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
-    model: ${OLLAMA_MODEL:llama3}
-  # Provider actif pour les requêtes standard ET batch
-  # Valeurs supportées pour batch : openai, anthropic
-  # Note : ollama ne supporte pas les opérations batch
+    api-key: ${OLLAMA_API_KEY:}
+    model: ${OLLAMA_MODEL:qwen2.5:7b}
+    num-ctx: ${OLLAMA_NUM_CTX:16384}
+    keep-alive: ${OLLAMA_KEEP_ALIVE:24h}
+    json-mode: ${OLLAMA_JSON_MODE:true}
+  http:
+    connect-timeout-ms: ${AI_HTTP_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${AI_HTTP_READ_TIMEOUT_MS:180000}
+  # Provider actif pour les requêtes standard ET batch (openai | anthropic | ollama)
   provider: ${AI_PROVIDER:openai}
 
-  # Configuration des Batches (Message Batches API)
-  # Les batches permettent de traiter plusieurs requêtes de manière asynchrone avec une réduction de 50% du coût
-  # Utilisez les endpoints /batch-search/* pour soumettre et gérer les batches
-  # Délai de traitement : 1 à 24 heures
-  # Providers supportés : openai (Batch API /v1/batches), anthropic (Message Batches /v1/messages/batches)
-  # Les deux offrent une réduction de 50% du coût
+  # Configuration des Batches (Message Batches API / file locale Ollama)
   batch:
     enabled: ${AI_BATCH_ENABLED:true}
     max-requests-per-batch: ${AI_BATCH_MAX_REQUESTS:1000}
-
-# RabbitMQ Exchanges et Queues
-messaging:
-  exchange:
-    search: search-exchange
-  queue:
-    search-completed: search-completed-queue
-  routing-key:
-    search-completed: search.completed
+    local-max-requests: ${AI_BATCH_LOCAL_MAX_REQUESTS:300}
+    local-concurrency: ${AI_BATCH_LOCAL_CONCURRENCY:1}
+    local-level: ${AI_BATCH_LOCAL_LEVEL:POSITIONS10}
+    local-ttl-hours: ${AI_BATCH_LOCAL_TTL_HOURS:168}
 
 # Actuator endpoints
 management:
@@ -147,3 +162,36 @@ logging:
     com.tarif.search: INFO
     org.springframework.cloud.openfeign: DEBUG
     org.springframework.amqp: INFO
+
+---
+# Profil LOCAL (sans Keycloak, RabbitMQ ni Redis)
+spring:
+  config:
+    activate:
+      on-profile: local
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.amqp.RabbitAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
+  cache:
+    type: caffeine
+
+management:
+  health:
+    rabbit:
+      enabled: false
+    redis:
+      enabled: false
+
+auth:
+  mode: ${AUTH_MODE:local}
+
+messaging:
+  mode: ${MESSAGING_MODE:http}
+
+box:
+  require-auth-all: ${REQUIRE_AUTH_ALL:true}
+
+ai:
+  provider: ${AI_PROVIDER:ollama}

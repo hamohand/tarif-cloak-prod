@@ -1,14 +1,21 @@
 package com.tarif.search.controller;
 
+import com.tarif.search.client.BackendClient;
+import com.tarif.search.dto.QuotaCheckResponse;
+import com.tarif.search.event.SearchEventPublisher;
 import com.tarif.search.service.ai.batch.BatchService;
 import com.tarif.search.service.ai.batch.models.BatchResult;
 import com.tarif.search.service.ai.batch.models.BatchStatus;
 import com.tarif.search.service.ai.batch.models.SearchRequest;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.ArrayList;
@@ -31,10 +38,20 @@ import java.util.Map;
 @Slf4j
 public class BatchSearchController {
 
-    private final BatchService batchService;
+    private static final String BACKEND_UNAVAILABLE_PREFIX = "BACKEND_UNAVAILABLE:";
 
-    public BatchSearchController(BatchService batchService) {
+    private final BatchService batchService;
+    private final BackendClient backendClient;
+    private final SearchEventPublisher eventPublisher;
+
+    @Autowired
+    public BatchSearchController(
+            BatchService batchService,
+            BackendClient backendClient,
+            SearchEventPublisher eventPublisher) {
         this.batchService = batchService;
+        this.backendClient = backendClient;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -66,10 +83,11 @@ public class BatchSearchController {
                 .body(new BatchSubmitResponse(null, "Erreur: Liste de recherches vide", HttpStatus.BAD_REQUEST.value()));
         }
 
-        // Limiter le nombre de recherches par batch
-        if (request.getSearches().size() > 1000) {
+        // Limiter le nombre de recherches par batch selon le provider actif
+        int maxRequests = batchService.getMaxRequestsPerBatch();
+        if (request.getSearches().size() > maxRequests) {
             return ResponseEntity.badRequest()
-                .body(new BatchSubmitResponse(null, "Erreur: Maximum 1000 recherches par batch", HttpStatus.BAD_REQUEST.value()));
+                .body(new BatchSubmitResponse(null, "Erreur: Maximum " + maxRequests + " recherches par batch", HttpStatus.BAD_REQUEST.value()));
         }
 
         // Convertir les requêtes en format attendu par le service
@@ -83,12 +101,47 @@ public class BatchSearchController {
             searchRequests.add(searchRequest);
         }
 
+        // Vérifier le quota / solde de crédits avant de soumettre le lot à l'IA
+        String authHeader = getAuthorizationHeader();
+        String currentUserId = getCurrentUserId();
+        QuotaCheckResponse quotaCheck = backendClient.checkQuota(authHeader, "/batch-search/submit", searchRequests.size());
+        if (quotaCheck == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(new BatchSubmitResponse(null,
+                    "Service de vérification des quotas temporairement indisponible.",
+                    HttpStatus.SERVICE_UNAVAILABLE.value()));
+        }
+        if (!quotaCheck.isCanSearch()) {
+            String message = quotaCheck.getMessage();
+            if (message != null && message.startsWith(BACKEND_UNAVAILABLE_PREFIX)) {
+                return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(new BatchSubmitResponse(null,
+                        message.substring(BACKEND_UNAVAILABLE_PREFIX.length()).trim(),
+                        HttpStatus.SERVICE_UNAVAILABLE.value()));
+            }
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .body(new BatchSubmitResponse(null,
+                    message != null ? message : "Solde de crédits insuffisant pour soumettre ce batch.",
+                    HttpStatus.TOO_MANY_REQUESTS.value()));
+        }
+
         // Créer le batch via le provider actif
         try {
             String batchId = batchService.createBatch(searchRequests);
 
             if (batchId != null) {
-                log.info("Batch créé avec succès: {} (provider: {})", batchId, batchService.getActiveProviderName());
+                log.info("Batch créé avec succès: {} (provider: {}, articles: {})",
+                        batchId, batchService.getActiveProviderName(), searchRequests.size());
+                eventPublisher.publishSearchCompleted(
+                    currentUserId != null ? currentUserId : "batch-user",
+                    quotaCheck.getOrganizationId(),
+                    "/batch-search/submit",
+                    "Batch " + batchId + " (" + searchRequests.size() + " article" + (searchRequests.size() > 1 ? "s" : "") + ")",
+                    0,
+                    null,
+                    authHeader,
+                    searchRequests.size()
+                );
                 return ResponseEntity.ok(new BatchSubmitResponse(
                     batchId,
                     "Batch créé avec succès. Utilisez l'ID pour suivre le statut.",
@@ -100,6 +153,10 @@ public class BatchSearchController {
                     .body(new BatchSubmitResponse(null, "Erreur lors de la création du batch", HttpStatus.INTERNAL_SERVER_ERROR.value()));
             }
 
+        } catch (IllegalArgumentException e) {
+            log.warn("Requête batch invalide: {}", e.getMessage());
+            return ResponseEntity.badRequest()
+                .body(new BatchSubmitResponse(null, e.getMessage(), HttpStatus.BAD_REQUEST.value()));
         } catch (UnsupportedOperationException e) {
             log.error("Opération batch non supportée: {}", e.getMessage());
             return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED)
@@ -259,6 +316,22 @@ public class BatchSearchController {
         } else {
             return "Statut: " + status.getProcessingStatus();
         }
+    }
+
+    private String getCurrentUserId() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof Jwt jwt) {
+            return jwt.getClaimAsString("sub");
+        }
+        return null;
+    }
+
+    private String getAuthorizationHeader() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof Jwt jwt) {
+            return "Bearer " + jwt.getTokenValue();
+        }
+        return "";
     }
 
     // ========================================================================================

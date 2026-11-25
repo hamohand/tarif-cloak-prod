@@ -289,9 +289,12 @@ class SearchServiceTest {
                     () -> searchService.search(TERME, SearchService.SearchLevel.POSITIONS10)
             ).doesNotThrowAnyException();
 
-            // then — 3 tentatives épuisées
+            // then — 3 tentatives épuisées et erreur technique mémorisée pour le contrôleur HTTP 503
             verify(aiService, times(3))
                     .promptEtReponse(eq("SECTIONS"), any(), any(), anyBoolean());
+            assertThat(searchService.getAndClearLastTechnicalError())
+                    .isNotNull()
+                    .hasMessageContaining("Timeout réseau");
         }
     }
 
