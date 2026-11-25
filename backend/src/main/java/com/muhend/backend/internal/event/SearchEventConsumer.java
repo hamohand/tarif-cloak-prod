@@ -4,12 +4,14 @@ import com.muhend.backend.usage.service.UsageLogService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
  * Consumer RabbitMQ pour les événements de recherche du search-service.
  */
 @Component
+@ConditionalOnProperty(name = "messaging.mode", havingValue = "rabbitmq", matchIfMissing = true)
 @RequiredArgsConstructor
 @Slf4j
 public class SearchEventConsumer {

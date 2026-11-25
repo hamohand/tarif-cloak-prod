@@ -2,7 +2,10 @@ package com.muhend.backend.organization.service;
 
 import com.muhend.backend.alert.repository.QuotaAlertRepository;
 import com.muhend.backend.email.service.EmailService;
+import com.muhend.backend.internal.dto.QuotaCheckResponse;
 import com.muhend.backend.invoice.service.InvoiceService;
+import com.muhend.backend.license.dto.LicenseStatusDto;
+import com.muhend.backend.license.service.LicenseService;
 import com.muhend.backend.organization.dto.OrganizationDto;
 import com.muhend.backend.organization.dto.OrganizationMapper;
 import com.muhend.backend.organization.dto.QuotaCheckResult;
@@ -14,6 +17,8 @@ import com.muhend.backend.pricing.dto.PricingPlanDto;
 import com.muhend.backend.pricing.service.PricingPlanService;
 import com.muhend.backend.usage.repository.UsageLogRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,6 +47,12 @@ public class PlanChangeService {
     private final CollaboratorService collaboratorService;
     private final QuotaAlertRepository quotaAlertRepository;
     private final OrganizationMapper organizationMapper;
+
+    @Autowired(required = false)
+    private LicenseService licenseService;
+
+    @Value("${box.license.enabled:false}")
+    private boolean licenseEnabled;
 
     public PlanChangeService(OrganizationRepository organizationRepository,
                              OrganizationUserRepository organizationUserRepository,
@@ -424,13 +435,158 @@ public class PlanChangeService {
     }
 
     /**
-     * Vérifie si une organisation peut effectuer des requêtes.
+     * Enrichit un statut de licence On-Premise avec la consommation réelle de crédits
+     * (pack prépayé cumulé {@code totalQuota} ou quota mensuel {@code monthlyQuota}).
      */
     @Transactional(readOnly = true)
+    public LicenseStatusDto enrichLicenseWithUsage(LicenseStatusDto license, Long organizationId) {
+        if (license == null || organizationId == null || !licenseEnabled) {
+            return license;
+        }
+        String quotaMode = license.getTotalQuota() != null
+                ? "PACK"
+                : (license.getMonthlyQuota() != null ? "MONTHLY" : "UNLIMITED");
+        license.setQuotaMode(quotaMode);
+
+        LocalDateTime start;
+        LocalDateTime end;
+        Integer quotaLimit;
+        if ("PACK".equals(quotaMode)) {
+            start = license.getPackStartedAt() != null
+                    ? license.getPackStartedAt()
+                    : (license.getIssuedAt() != null
+                            ? license.getIssuedAt().atStartOfDay()
+                            : LocalDateTime.of(2020, 1, 1, 0, 0));
+            end = LocalDateTime.now().plusMinutes(1);
+            quotaLimit = license.getTotalQuota();
+        } else {
+            LocalDate today = LocalDate.now();
+            start = today.withDayOfMonth(1).atStartOfDay();
+            end = today.withDayOfMonth(today.lengthOfMonth()).atTime(23, 59, 59, 999999999);
+            quotaLimit = "MONTHLY".equals(quotaMode) ? license.getMonthlyQuota() : null;
+        }
+
+        long creditsUsed = organizationMapper.computeCredits(
+                usageLogRepository.findByOrganizationIdAndTimestampBetween(organizationId, start, end));
+        license.setPackStartedAt(start);
+        license.setCreditsUsed(creditsUsed);
+        if (quotaLimit != null) {
+            license.setCreditsRemaining(Math.max(0L, quotaLimit - creditsUsed));
+            license.setQuotaExhausted(creditsUsed >= quotaLimit);
+        } else {
+            license.setCreditsRemaining(null);
+            license.setQuotaExhausted(false);
+        }
+        return license;
+    }
+
+    /**
+     * Vérifie de façon détaillée si une organisation peut exécuter une opération
+     * consommant {@code requiredCredits} crédits (supporte les packs prépayés TCI1 et le mode SaaS).
+     */
+    @Transactional
+    public QuotaCheckResponse checkOrganizationQuota(Organization organization, int requiredCredits) {
+        if (!Boolean.TRUE.equals(organization.getEnabled())) {
+            log.debug("Organisation {} désactivée par un administrateur", organization.getId());
+            return QuotaCheckResponse.builder()
+                    .canSearch(false)
+                    .quotaOk(false)
+                    .organizationId(organization.getId())
+                    .message("Organisation désactivée par un administrateur.")
+                    .build();
+        }
+
+        int req = Math.max(1, requiredCredits);
+
+        if (licenseEnabled) {
+            if (licenseService == null) {
+                return QuotaCheckResponse.builder()
+                        .canSearch(false)
+                        .quotaOk(false)
+                        .organizationId(organization.getId())
+                        .message("Service de licence indisponible.")
+                        .build();
+            }
+            LicenseStatusDto license = licenseService.getCurrentStatus();
+            if (!license.isValid()) {
+                log.debug("Organisation {} bloquée : licence {} ({})",
+                        organization.getId(), license.getState(), license.getMessage());
+                return QuotaCheckResponse.builder()
+                        .canSearch(false)
+                        .quotaOk(false)
+                        .organizationId(organization.getId())
+                        .message(license.getMessage())
+                        .build();
+            }
+
+            enrichLicenseWithUsage(license, organization.getId());
+            Integer quotaLimit = license.getTotalQuota() != null
+                    ? license.getTotalQuota()
+                    : license.getMonthlyQuota();
+            long used = license.getCreditsUsed() != null ? license.getCreditsUsed() : 0L;
+            Long remainingObj = license.getCreditsRemaining();
+            Integer remainingInt = remainingObj != null ? (int) Math.min(Integer.MAX_VALUE, Math.max(0L, remainingObj)) : null;
+
+            if (quotaLimit != null && (used + req > quotaLimit)) {
+                long remaining = Math.max(0L, quotaLimit - used);
+                String message;
+                if (remaining <= 0) {
+                    message = "PACK".equals(license.getQuotaMode())
+                            ? "Pack de crédits IA épuisé (" + used + "/" + quotaLimit
+                              + " crédits utilisés). Le décodage reste accessible ; activez une nouvelle clé TCI1 dans Mon organisation."
+                            : "Quota mensuel épuisé (" + used + "/" + quotaLimit + " crédits utilisés).";
+                } else {
+                    message = "Solde de crédits insuffisant pour cette opération (" + req
+                            + " crédit(s) requis, " + remaining + " disponible(s) sur " + quotaLimit + ").";
+                }
+                log.debug("Organisation {} bloquée : {}", organization.getId(), message);
+                return QuotaCheckResponse.builder()
+                        .canSearch(false)
+                        .quotaOk(false)
+                        .organizationId(organization.getId())
+                        .currentUsage((int) Math.min(Integer.MAX_VALUE, used))
+                        .monthlyQuota(license.getMonthlyQuota())
+                        .totalQuota(license.getTotalQuota())
+                        .creditsRemaining(remainingInt)
+                        .quotaMode(license.getQuotaMode())
+                        .message(message)
+                        .build();
+            }
+
+            return QuotaCheckResponse.builder()
+                    .canSearch(true)
+                    .quotaOk(true)
+                    .organizationId(organization.getId())
+                    .currentUsage((int) Math.min(Integer.MAX_VALUE, used))
+                    .monthlyQuota(license.getMonthlyQuota())
+                    .totalQuota(license.getTotalQuota())
+                    .creditsRemaining(remainingInt)
+                    .quotaMode(license.getQuotaMode())
+                    .build();
+        }
+
+        boolean allowed = canOrganizationMakeRequests(organization);
+        return QuotaCheckResponse.builder()
+                .canSearch(allowed)
+                .quotaOk(allowed)
+                .organizationId(organization.getId())
+                .monthlyQuota(organization.getMonthlyQuota())
+                .message(allowed ? null : "Plan expiré ou quota mensuel épuisé.")
+                .build();
+    }
+
+    /**
+     * Vérifie si une organisation peut effectuer des requêtes.
+     */
+    @Transactional
     public boolean canOrganizationMakeRequests(Organization organization) {
         if (!Boolean.TRUE.equals(organization.getEnabled())) {
             log.debug("Organisation {} désactivée par un administrateur", organization.getId());
             return false;
+        }
+
+        if (licenseEnabled) {
+            return checkOrganizationQuota(organization, 1).isCanSearch();
         }
 
         if (isTrialExpired(organization)) {

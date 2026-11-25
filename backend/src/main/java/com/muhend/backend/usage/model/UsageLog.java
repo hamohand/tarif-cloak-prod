@@ -40,7 +40,10 @@ public class UsageLog {
     
     @Column(name = "cost_usd", precision = 10, scale = 6)
     private BigDecimal costUsd;
-    
+
+    @Column(name = "credits_charged")
+    private Integer creditsCharged;
+
     @Column(name = "timestamp", nullable = false)
     private LocalDateTime timestamp;
     

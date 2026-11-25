@@ -1,5 +1,7 @@
 package com.muhend.backend.user.controller;
 
+import com.muhend.backend.license.dto.LicenseStatusDto;
+import com.muhend.backend.license.service.LicenseService;
 import com.muhend.backend.organization.dto.ChangePricingPlanRequest;
 import com.muhend.backend.organization.dto.OrganizationDto;
 import com.muhend.backend.organization.exception.UserNotAssociatedException;
@@ -10,6 +12,8 @@ import com.muhend.backend.pricing.dto.PricingPlanDto;
 import com.muhend.backend.pricing.service.PricingPlanService;
 import com.muhend.backend.usage.model.UsageLog;
 import com.muhend.backend.usage.repository.UsageLogRepository;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import jakarta.validation.Valid;
 import io.swagger.v3.oas.annotations.Operation;
@@ -54,6 +58,10 @@ public class UserController {
     private final PlanChangeService planChangeService;
     private final UsageLogRepository usageLogRepository;
     private final PricingPlanService pricingPlanService;
+    private final ObjectProvider<LicenseService> licenseServiceProvider;
+
+    @Value("${box.license.enabled:false}")
+    private boolean licenseEnabled;
 
     /**
      * Récupère l'organisation de l'utilisateur connecté.
@@ -165,32 +173,8 @@ public class UserController {
             // Ajouter les informations de quota (l'utilisateur a toujours une organisation)
             OrganizationDto organization = organizationService.getOrganizationById(organizationId);
             if (organization != null) {
-                // Calculer les crédits consommés par l'organisation ce mois
-                long organizationMonthlyUsage = quotaService.computeOrganizationCredits(organizationId, startOfMonth, endOfMonth);
-                
-                // Récupérer la valeur actuelle du quota depuis le plan tarifaire (pas celle stockée dans l'organisation)
-                Integer currentMonthlyQuota = organization.getMonthlyQuota(); // Valeur par défaut (pour compatibilité)
-                if (organization.getPricingPlanId() != null) {
-                    try {
-                        PricingPlanDto plan = pricingPlanService.getPricingPlanById(organization.getPricingPlanId());
-                        currentMonthlyQuota = plan.getMonthlyQuota(); // Utiliser la valeur actuelle du plan
-                    } catch (Exception e) {
-                        log.warn("Impossible de récupérer le plan {} pour l'organisation {}: {}", 
-                                organization.getPricingPlanId(), organizationId, e.getMessage());
-                        // Utiliser la valeur stockée dans l'organisation en cas d'erreur
-                    }
-                }
-                
-                Map<String, Object> quotaInfo = new LinkedHashMap<>();
-                quotaInfo.put("monthlyQuota", currentMonthlyQuota);
-                quotaInfo.put("currentUsage", organizationMonthlyUsage);
-                quotaInfo.put("personalUsage", monthlyCredits);
-                quotaInfo.put("remaining", currentMonthlyQuota != null 
-                        ? Math.max(0, currentMonthlyQuota - organizationMonthlyUsage)
-                        : -1);
-                quotaInfo.put("percentageUsed", currentMonthlyQuota != null && currentMonthlyQuota > 0
-                        ? (double) organizationMonthlyUsage / currentMonthlyQuota * 100
-                        : 0.0);
+                Map<String, Object> quotaInfo = buildEffectiveQuotaMetrics(
+                        organization, organizationId, userId, startOfMonth, endOfMonth, monthlyCredits);
                 stats.put("quotaInfo", quotaInfo);
             }
 
@@ -226,7 +210,7 @@ public class UserController {
                 return ResponseEntity.notFound().build();
             }
 
-            // Calculer l'utilisation sur la période du cycle du plan (monthlyPlanStartDate → monthlyPlanEndDate)
+            // Calculer l'utilisation sur la période du cycle du plan (monthlyPlanStartDate -> monthlyPlanEndDate)
             // Si le cycle n'est pas initialisé, fallback sur le mois calendaire
             LocalDateTime periodStart;
             LocalDateTime periodEnd;
@@ -239,39 +223,15 @@ public class UserController {
                 periodEnd = today.withDayOfMonth(today.lengthOfMonth()).atTime(23, 59, 59);
             }
 
-            // Crédits consommés par l'organisation sur la période (quota partagé)
-            long currentUsage = quotaService.computeOrganizationCredits(organizationId, periodStart, periodEnd);
-
-            // Crédits consommés personnellement par l'utilisateur sur la période
-            long personalUsage = quotaService.computeUserCredits(userId, periodStart, periodEnd);
-
-            // Récupérer la valeur actuelle du quota depuis le plan tarifaire (pas celle stockée dans l'organisation)
-            Integer currentMonthlyQuota = organization.getMonthlyQuota(); // Valeur par défaut (pour compatibilité)
-            if (organization.getPricingPlanId() != null) {
-                try {
-                    PricingPlanDto plan = pricingPlanService.getPricingPlanById(organization.getPricingPlanId());
-                    currentMonthlyQuota = plan.getMonthlyQuota(); // Utiliser la valeur actuelle du plan
-                } catch (Exception e) {
-                    log.warn("Impossible de récupérer le plan {} pour l'organisation {}: {}", 
-                            organization.getPricingPlanId(), organizationId, e.getMessage());
-                    // Utiliser la valeur stockée dans l'organisation en cas d'erreur
-                }
-            }
+            Map<String, Object> metrics = buildEffectiveQuotaMetrics(
+                    organization, organizationId, userId, periodStart, periodEnd, null);
 
             Map<String, Object> quota = new LinkedHashMap<>();
             quota.put("hasOrganization", true);
             quota.put("organizationId", organizationId);
             quota.put("organizationName", organization.getName());
-            quota.put("monthlyQuota", currentMonthlyQuota); // Utiliser la valeur actuelle du plan
-            quota.put("currentUsage", currentUsage); // Usage total de l'organisation
-            quota.put("personalUsage", personalUsage); // Usage personnel de l'utilisateur
-            quota.put("remaining", currentMonthlyQuota != null 
-                    ? Math.max(0, currentMonthlyQuota - currentUsage)
-                    : -1); // -1 = illimité
-            quota.put("percentageUsed", currentMonthlyQuota != null && currentMonthlyQuota > 0
-                    ? (double) currentUsage / currentMonthlyQuota * 100
-                    : 0.0);
-            quota.put("isUnlimited", currentMonthlyQuota == null);
+            quota.putAll(metrics);
+            quota.put("isUnlimited", metrics.get("monthlyQuota") == null);
 
             return ResponseEntity.ok(quota);
         } catch (UserNotAssociatedException e) {
@@ -338,6 +298,89 @@ public class UserController {
         map.put("costUsd", log.getCostUsd() != null ? log.getCostUsd().doubleValue() : null);
         map.put("timestamp", log.getTimestamp().toString());
         return map;
+    }
+
+    private LicenseStatusDto resolveEffectiveLicense(Long organizationId) {
+        if (!licenseEnabled) {
+            return null;
+        }
+        LicenseService licenseService = licenseServiceProvider.getIfAvailable();
+        if (licenseService == null) {
+            return null;
+        }
+        return planChangeService.enrichLicenseWithUsage(licenseService.getCurrentStatus(), organizationId);
+    }
+
+    private Map<String, Object> buildEffectiveQuotaMetrics(
+            OrganizationDto organization,
+            Long organizationId,
+            String userId,
+            LocalDateTime defaultStart,
+            LocalDateTime defaultEnd,
+            Long defaultPersonalUsage) {
+        LicenseStatusDto effectiveLicense = resolveEffectiveLicense(organizationId);
+        Integer effectiveQuota;
+        long currentUsage;
+        long personalUsage;
+
+        if (effectiveLicense != null) {
+            effectiveQuota = effectiveLicense.getTotalQuota() != null
+                    ? effectiveLicense.getTotalQuota()
+                    : effectiveLicense.getMonthlyQuota();
+            currentUsage = effectiveLicense.getCreditsUsed() != null
+                    ? effectiveLicense.getCreditsUsed()
+                    : 0L;
+            LocalDateTime packStart = effectiveLicense.getPackStartedAt() != null
+                    ? effectiveLicense.getPackStartedAt()
+                    : defaultStart;
+            personalUsage = quotaService.computeUserCredits(
+                    userId, packStart, LocalDateTime.now().plusMinutes(1));
+        } else {
+            effectiveQuota = resolveEffectiveMonthlyQuota(organization);
+            currentUsage = quotaService.computeOrganizationCredits(organizationId, defaultStart, defaultEnd);
+            personalUsage = defaultPersonalUsage != null
+                    ? defaultPersonalUsage
+                    : quotaService.computeUserCredits(userId, defaultStart, defaultEnd);
+        }
+
+        long remaining = effectiveLicense != null && effectiveLicense.getCreditsRemaining() != null
+                ? effectiveLicense.getCreditsRemaining()
+                : (effectiveQuota != null ? Math.max(0L, effectiveQuota - currentUsage) : -1L);
+        double percentageUsed = effectiveQuota != null && effectiveQuota > 0
+                ? (double) currentUsage / effectiveQuota * 100
+                : 0.0;
+
+        Map<String, Object> metrics = new LinkedHashMap<>();
+        metrics.put("monthlyQuota", effectiveQuota);
+        if (effectiveLicense != null) {
+            metrics.put("totalQuota", effectiveLicense.getTotalQuota());
+            metrics.put("quotaMode", effectiveLicense.getQuotaMode());
+        }
+        metrics.put("currentUsage", currentUsage);
+        metrics.put("personalUsage", personalUsage);
+        metrics.put("remaining", remaining);
+        metrics.put("percentageUsed", percentageUsed);
+        return metrics;
+    }
+
+    private Integer resolveEffectiveMonthlyQuota(OrganizationDto organization) {
+        if (licenseEnabled) {
+            LicenseService licenseService = licenseServiceProvider.getIfAvailable();
+            if (licenseService != null) {
+                return licenseService.getCurrentStatus().getMonthlyQuota();
+            }
+        }
+        Integer currentMonthlyQuota = organization.getMonthlyQuota();
+        if (organization.getPricingPlanId() != null) {
+            try {
+                PricingPlanDto plan = pricingPlanService.getPricingPlanById(organization.getPricingPlanId());
+                currentMonthlyQuota = plan.getMonthlyQuota();
+            } catch (Exception e) {
+                log.warn("Impossible de récupérer le plan {} pour l'organisation {}: {}",
+                        organization.getPricingPlanId(), organization.getId(), e.getMessage());
+            }
+        }
+        return currentMonthlyQuota;
     }
 }
 

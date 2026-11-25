@@ -13,6 +13,7 @@ import org.keycloak.representations.idm.UserRepresentation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +24,7 @@ import java.util.stream.Collectors;
  * Service pour nettoyer les données des utilisateurs avec les rôles ORGANIZATION ou COLLABORATOR
  */
 @Service
+@ConditionalOnProperty(name = "auth.mode", havingValue = "keycloak", matchIfMissing = true)
 public class UserCleanupService {
     
     private static final Logger logger = LoggerFactory.getLogger(UserCleanupService.class);

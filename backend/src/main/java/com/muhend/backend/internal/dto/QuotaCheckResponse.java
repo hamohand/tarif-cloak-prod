@@ -48,6 +48,21 @@ public class QuotaCheckResponse {
     private Integer monthlyQuota;
 
     /**
+     * Quota total d'un pack prépayé (null si abonnement mensuel ou illimité).
+     */
+    private Integer totalQuota;
+
+    /**
+     * Solde de crédits restant sur le pack ou la période courante (null = illimité).
+     */
+    private Integer creditsRemaining;
+
+    /**
+     * Mode de quota actif : PACK, MONTHLY ou UNLIMITED.
+     */
+    private String quotaMode;
+
+    /**
      * Prix par requête si pay-per-request actif.
      */
     private BigDecimal payPerRequestPrice;

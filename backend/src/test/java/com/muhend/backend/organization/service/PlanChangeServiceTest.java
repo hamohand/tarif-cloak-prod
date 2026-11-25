@@ -2,7 +2,10 @@ package com.muhend.backend.organization.service;
 
 import com.muhend.backend.alert.repository.QuotaAlertRepository;
 import com.muhend.backend.email.service.EmailService;
+import com.muhend.backend.internal.dto.QuotaCheckResponse;
 import com.muhend.backend.invoice.service.InvoiceService;
+import com.muhend.backend.license.dto.LicenseStatusDto;
+import com.muhend.backend.license.service.LicenseService;
 import com.muhend.backend.organization.dto.OrganizationDto;
 import com.muhend.backend.organization.dto.OrganizationMapper;
 import com.muhend.backend.organization.model.Organization;
@@ -16,6 +19,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.util.Optional;
@@ -37,6 +41,7 @@ class PlanChangeServiceTest {
     @Mock private CollaboratorService collaboratorService;
     @Mock private QuotaAlertRepository quotaAlertRepository;
     @Mock private OrganizationMapper organizationMapper;
+    @Mock private LicenseService licenseService;
 
     @InjectMocks
     private PlanChangeService planChangeService;
@@ -92,5 +97,100 @@ class PlanChangeServiceTest {
         verify(organizationRepository, never()).save(any());
         verify(usageLogRepository, never()).deleteByOrganizationId(any());
         verify(collaboratorService, never()).reactivateAllCollaborators(any());
+    }
+
+    @Test
+    void testCanOrganizationMakeRequests_LicenseValidUnlimited_ShouldAllow() {
+        organization.setEnabled(true);
+        ReflectionTestUtils.setField(planChangeService, "licenseEnabled", true);
+        ReflectionTestUtils.setField(planChangeService, "licenseService", licenseService);
+        when(licenseService.getCurrentStatus()).thenReturn(
+                LicenseStatusDto.builder().valid(true).state("VALID").monthlyQuota(null).build()
+        );
+
+        assertTrue(planChangeService.canOrganizationMakeRequests(organization));
+    }
+
+    @Test
+    void testCanOrganizationMakeRequests_LicenseQuotaExceeded_ShouldBlock() {
+        organization.setEnabled(true);
+        ReflectionTestUtils.setField(planChangeService, "licenseEnabled", true);
+        ReflectionTestUtils.setField(planChangeService, "licenseService", licenseService);
+        when(licenseService.getCurrentStatus()).thenReturn(
+                LicenseStatusDto.builder().valid(true).state("VALID").monthlyQuota(100).build()
+        );
+        when(usageLogRepository.findByOrganizationIdAndTimestampBetween(eq(1L), any(), any())).thenReturn(java.util.List.of());
+        when(organizationMapper.computeCredits(any())).thenReturn(100L);
+
+        assertFalse(planChangeService.canOrganizationMakeRequests(organization));
+    }
+
+    @Test
+    void testCanOrganizationMakeRequests_LicenseExpired_ShouldBlock() {
+        organization.setEnabled(true);
+        ReflectionTestUtils.setField(planChangeService, "licenseEnabled", true);
+        ReflectionTestUtils.setField(planChangeService, "licenseService", licenseService);
+        when(licenseService.getCurrentStatus()).thenReturn(
+                LicenseStatusDto.builder().valid(false).state("EXPIRED").build()
+        );
+
+        assertFalse(planChangeService.canOrganizationMakeRequests(organization));
+    }
+
+    @Test
+    void testCheckOrganizationQuota_PackAllowsExactRemainingAndBlocksOverdraft() {
+        organization.setEnabled(true);
+        ReflectionTestUtils.setField(planChangeService, "licenseEnabled", true);
+        ReflectionTestUtils.setField(planChangeService, "licenseService", licenseService);
+        when(licenseService.getCurrentStatus()).thenAnswer(inv -> LicenseStatusDto.builder()
+                .valid(true)
+                .state("VALID")
+                .totalQuota(10)
+                .quotaMode("PACK")
+                .packStartedAt(java.time.LocalDateTime.of(2026, 11, 1, 0, 0))
+                .build());
+        when(usageLogRepository.findByOrganizationIdAndTimestampBetween(eq(1L), any(), any()))
+                .thenReturn(java.util.List.of());
+        when(organizationMapper.computeCredits(any())).thenReturn(8L);
+
+        QuotaCheckResponse okForTwo = planChangeService.checkOrganizationQuota(organization, 2);
+        assertTrue(okForTwo.isCanSearch());
+        assertEquals("PACK", okForTwo.getQuotaMode());
+        assertEquals(10, okForTwo.getTotalQuota());
+        assertEquals(2, okForTwo.getCreditsRemaining());
+
+        QuotaCheckResponse blockedForThree = planChangeService.checkOrganizationQuota(organization, 3);
+        assertFalse(blockedForThree.isCanSearch());
+        assertFalse(blockedForThree.isQuotaOk());
+        assertEquals(2, blockedForThree.getCreditsRemaining());
+        assertTrue(blockedForThree.getMessage().contains("insuffisant"));
+    }
+
+    @Test
+    void testCheckOrganizationQuota_PackExhausted_ShouldBlockAndSetZeroRemaining() {
+        organization.setEnabled(true);
+        ReflectionTestUtils.setField(planChangeService, "licenseEnabled", true);
+        ReflectionTestUtils.setField(planChangeService, "licenseService", licenseService);
+        LicenseStatusDto status = LicenseStatusDto.builder()
+                .valid(true)
+                .state("VALID")
+                .totalQuota(10)
+                .quotaMode("PACK")
+                .packStartedAt(java.time.LocalDateTime.of(2026, 11, 1, 0, 0))
+                .build();
+        when(licenseService.getCurrentStatus()).thenReturn(status);
+        when(usageLogRepository.findByOrganizationIdAndTimestampBetween(eq(1L), any(), any()))
+                .thenReturn(java.util.List.of());
+        when(organizationMapper.computeCredits(any())).thenReturn(10L);
+
+        QuotaCheckResponse res = planChangeService.checkOrganizationQuota(organization, 1);
+        assertFalse(res.isCanSearch());
+        assertEquals(0, res.getCreditsRemaining());
+        assertTrue(res.getMessage().contains("épuisé"));
+
+        planChangeService.enrichLicenseWithUsage(status, 1L);
+        assertEquals(10L, status.getCreditsUsed());
+        assertEquals(0L, status.getCreditsRemaining());
+        assertTrue(Boolean.TRUE.equals(status.getQuotaExhausted()));
     }
 }

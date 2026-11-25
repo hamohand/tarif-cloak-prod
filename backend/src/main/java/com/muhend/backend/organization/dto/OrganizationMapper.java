@@ -28,10 +28,14 @@ public class OrganizationMapper {
     private int creditsPositions10;
     @Value("${credits.positions6:10}")
     private int creditsPositions6;
+    @Value("${credits.positions4:10}")
+    private int creditsPositions4;
     @Value("${credits.decode-p10:5}")
     private int creditsDecodep10;
     @Value("${credits.decode:2}")
     private int creditsDecode;
+    @Value("${credits.batch-item:5}")
+    private int creditsBatchItem;
     @Value("${credits.default:1}")
     private int creditsDefault;
 
@@ -141,19 +145,52 @@ public class OrganizationMapper {
      * Calcule la somme de crédits consommés à partir d'une liste de logs d'utilisation.
      */
     public long computeCredits(List<UsageLog> logs) {
-        return logs.stream().mapToLong(log -> {
-            String ep = log.getEndpoint();
-            if (ep == null)
-                return creditsDefault;
-            if (ep.contains("positions10"))
-                return creditsPositions10;
-            if (ep.contains("positions6"))
-                return creditsPositions6;
-            if (ep.contains("decode-p10"))
-                return creditsDecodep10;
-            if (ep.contains("decode"))
-                return creditsDecode;
-            return creditsDefault;
-        }).sum();
+        if (logs == null || logs.isEmpty()) {
+            return 0L;
+        }
+        return logs.stream().mapToLong(this::computeCreditsForLog).sum();
+    }
+
+    /**
+     * Retourne les crédits d'un log (valeur figée {@code creditsCharged} si disponible,
+     * sinon estimation à partir de l'endpoint avec le barème actif).
+     */
+    public int computeCreditsForLog(UsageLog log) {
+        if (log == null) {
+            return 0;
+        }
+        if (log.getCreditsCharged() != null) {
+            return log.getCreditsCharged();
+        }
+        return computeCreditsForEndpoint(log.getEndpoint(), 1);
+    }
+
+    /**
+     * Calcule le coût en crédits d'un appel d'endpoint pour {@code itemCount} article(s).
+     */
+    public int computeCreditsForEndpoint(String endpoint, int itemCount) {
+        int count = Math.max(1, itemCount);
+        if (endpoint == null) {
+            return creditsDefault * count;
+        }
+        if (endpoint.contains("batch-search")) {
+            return creditsBatchItem * count;
+        }
+        if (endpoint.contains("positions10") || endpoint.contains("positions-nationales")) {
+            return creditsPositions10 * count;
+        }
+        if (endpoint.contains("positions6")) {
+            return creditsPositions6 * count;
+        }
+        if (endpoint.contains("positions4")) {
+            return creditsPositions4 * count;
+        }
+        if (endpoint.contains("decode-p10")) {
+            return creditsDecodep10 * count;
+        }
+        if (endpoint.contains("decode")) {
+            return creditsDecode * count;
+        }
+        return creditsDefault * count;
     }
 }

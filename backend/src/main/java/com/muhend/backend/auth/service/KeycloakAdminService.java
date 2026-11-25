@@ -1,6 +1,10 @@
 package com.muhend.backend.auth.service;
 
 import com.muhend.backend.auth.dto.UserRegistrationRequest;
+import com.muhend.backend.auth.local.LocalUser;
+import com.muhend.backend.auth.local.LocalUserAlreadyExistsException;
+import com.muhend.backend.auth.local.LocalUserService;
+import com.muhend.backend.config.Roles;
 import jakarta.ws.rs.core.Response;
 import org.keycloak.admin.client.Keycloak;
 import org.keycloak.admin.client.resource.RealmResource;
@@ -11,9 +15,12 @@ import org.keycloak.representations.idm.RoleRepresentation;
 import org.keycloak.representations.idm.UserRepresentation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.net.URI;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -28,12 +35,30 @@ public class KeycloakAdminService {
     private static final long RETRY_DELAY_MS = 2000;
 
     private final Keycloak keycloak;
+    private final LocalUserService localUserService;
+    private final String authMode;
 
-    @Value("${keycloak.registration.realm}")
-    private String realm;
+    @Value("${keycloak.registration.realm:hscode-realm}")
+    private String realm = "hscode-realm";
 
     public KeycloakAdminService(Keycloak keycloak) {
         this.keycloak = keycloak;
+        this.localUserService = null;
+        this.authMode = "keycloak";
+    }
+
+    @Autowired
+    public KeycloakAdminService(
+            ObjectProvider<Keycloak> keycloakProvider,
+            ObjectProvider<LocalUserService> localUserServiceProvider,
+            @Value("${auth.mode:keycloak}") String authMode) {
+        this.keycloak = keycloakProvider != null ? keycloakProvider.getIfAvailable() : null;
+        this.localUserService = localUserServiceProvider != null ? localUserServiceProvider.getIfAvailable() : null;
+        this.authMode = authMode != null ? authMode : "keycloak";
+    }
+
+    private boolean isLocalMode() {
+        return "local".equalsIgnoreCase(authMode) && localUserService != null;
     }
 
     public Response createUser(UserRegistrationRequest registrationRequest) {
@@ -46,7 +71,8 @@ public class KeycloakAdminService {
                 true,
                 false,
                 null,
-                null
+                null,
+                false
         );
     }
 
@@ -59,6 +85,50 @@ public class KeycloakAdminService {
                                boolean emailVerified,
                                List<String> requiredActions,
                                Map<String, List<String>> attributes) {
+        return createUser(
+                username,
+                email,
+                password,
+                firstName,
+                lastName,
+                enabled,
+                emailVerified,
+                requiredActions,
+                attributes,
+                false
+        );
+    }
+
+    public Response createUser(String username,
+                               String email,
+                               String password,
+                               String firstName,
+                               String lastName,
+                               boolean enabled,
+                               boolean emailVerified,
+                               List<String> requiredActions,
+                               Map<String, List<String>> attributes,
+                               boolean temporaryPassword) {
+        if (isLocalMode()) {
+            boolean mustChange = temporaryPassword
+                    || (requiredActions != null && requiredActions.contains("UPDATE_PASSWORD"));
+            try {
+                LocalUser created = localUserService.createUser(
+                        username,
+                        email,
+                        password,
+                        firstName,
+                        lastName,
+                        enabled,
+                        mustChange,
+                        List.of(Roles.USER)
+                );
+                return Response.created(URI.create("http://localhost/local-users/" + created.getId())).build();
+            } catch (LocalUserAlreadyExistsException e) {
+                logger.warn("Utilisateur local déjà existant: {} / {}", username, email);
+                return Response.status(Response.Status.CONFLICT).build();
+            }
+        }
         logger.info("Creating user in Keycloak realm: {}", realm);
         logger.info("Username: {}, Email: {}", username, email);
 
@@ -82,7 +152,7 @@ public class KeycloakAdminService {
                 }
 
                 CredentialRepresentation passwordCred = new CredentialRepresentation();
-                passwordCred.setTemporary(false);
+                passwordCred.setTemporary(temporaryPassword);
                 passwordCred.setType(CredentialRepresentation.PASSWORD);
                 passwordCred.setValue(password);
                 user.setCredentials(Collections.singletonList(passwordCred));
@@ -164,6 +234,9 @@ public class KeycloakAdminService {
      * @return L'ID Keycloak de l'utilisateur ou null si non trouvé
      */
     public String getUserIdByUsername(String username) {
+        if (isLocalMode()) {
+            return localUserService.findByUsername(username).map(LocalUser::getId).orElse(null);
+        }
         try {
             RealmResource realmResource = keycloak.realm(realm);
             java.util.List<org.keycloak.representations.idm.UserRepresentation> users = 
@@ -191,6 +264,9 @@ public class KeycloakAdminService {
      * @return L'email de l'utilisateur ou null si non trouvé
      */
     public String getUserEmail(String keycloakUserId) {
+        if (isLocalMode()) {
+            return localUserService.findById(keycloakUserId).map(LocalUser::getEmail).orElse(null);
+        }
         try {
             RealmResource realmResource = keycloak.realm(realm);
             UserRepresentation user = realmResource.users().get(keycloakUserId).toRepresentation();
@@ -208,6 +284,9 @@ public class KeycloakAdminService {
      * @return Liste des emails (sans les nulls)
      */
     public java.util.List<String> getUserEmails(java.util.List<String> keycloakUserIds) {
+        if (isLocalMode()) {
+            return localUserService.getUserEmails(keycloakUserIds);
+        }
         return keycloakUserIds.stream()
                 .map(this::getUserEmail)
                 .filter(email -> email != null && !email.trim().isEmpty())
@@ -221,6 +300,9 @@ public class KeycloakAdminService {
      * @return Le nom d'utilisateur ou null si non trouvé
      */
     public String getUsername(String keycloakUserId) {
+        if (isLocalMode()) {
+            return localUserService.findById(keycloakUserId).map(LocalUser::getUsername).orElse(null);
+        }
         try {
             RealmResource realmResource = keycloak.realm(realm);
             UserRepresentation user = realmResource.users().get(keycloakUserId).toRepresentation();
@@ -232,6 +314,10 @@ public class KeycloakAdminService {
     }
 
     public void disableUser(String keycloakUserId) {
+        if (isLocalMode()) {
+            localUserService.disableUser(keycloakUserId);
+            return;
+        }
         try {
             RealmResource realmResource = keycloak.realm(realm);
             UsersResource usersResource = realmResource.users();
@@ -251,6 +337,10 @@ public class KeycloakAdminService {
      * @param keycloakUserId ID de l'utilisateur Keycloak
      */
     public void enableUser(String keycloakUserId) {
+        if (isLocalMode()) {
+            localUserService.enableUser(keycloakUserId);
+            return;
+        }
         try {
             RealmResource realmResource = keycloak.realm(realm);
             UsersResource usersResource = realmResource.users();
@@ -271,6 +361,9 @@ public class KeycloakAdminService {
      * @return true si l'utilisateur est activé, false sinon
      */
     public boolean isUserEnabled(String keycloakUserId) {
+        if (isLocalMode()) {
+            return localUserService.isUserEnabled(keycloakUserId);
+        }
         try {
             RealmResource realmResource = keycloak.realm(realm);
             UserRepresentation user = realmResource.users().get(keycloakUserId).toRepresentation();
@@ -282,6 +375,11 @@ public class KeycloakAdminService {
     }
 
     public UserRepresentation getUserRepresentation(String keycloakUserId) {
+        if (isLocalMode()) {
+            return localUserService.findById(keycloakUserId)
+                    .map(localUserService::toUserRepresentation)
+                    .orElse(null);
+        }
         try {
             RealmResource realmResource = keycloak.realm(realm);
             return realmResource.users().get(keycloakUserId).toRepresentation();
@@ -293,6 +391,10 @@ public class KeycloakAdminService {
 
     public void assignRealmRoles(String keycloakUserId, List<String> roleNames) {
         if (roleNames == null || roleNames.isEmpty()) {
+            return;
+        }
+        if (isLocalMode()) {
+            localUserService.assignRoles(keycloakUserId, roleNames);
             return;
         }
         try {
@@ -331,6 +433,10 @@ public class KeycloakAdminService {
         if (roleNames == null || roleNames.isEmpty()) {
             return;
         }
+        if (isLocalMode()) {
+            localUserService.removeRoles(keycloakUserId, roleNames);
+            return;
+        }
         try {
             RealmResource realmResource = keycloak.realm(realm);
             List<RoleRepresentation> current = realmResource.users().get(keycloakUserId).roles().realmLevel().listAll();
@@ -352,6 +458,9 @@ public class KeycloakAdminService {
      * Retourne les noms des realm roles directement assignés à l'utilisateur.
      */
     public List<String> getRealmRoleNames(String keycloakUserId) {
+        if (isLocalMode()) {
+            return localUserService.getRoles(keycloakUserId);
+        }
         try {
             return keycloak.realm(realm).users().get(keycloakUserId).roles().realmLevel().listAll().stream()
                     .map(RoleRepresentation::getName)
@@ -370,6 +479,9 @@ public class KeycloakAdminService {
     public String getUserIdByEmail(String email) {
         if (email == null || email.isBlank()) {
             return null;
+        }
+        if (isLocalMode()) {
+            return localUserService.findByEmail(email).map(LocalUser::getId).orElse(null);
         }
         try {
             List<UserRepresentation> users = keycloak.realm(realm).users().searchByEmail(email.trim(), true);
@@ -391,9 +503,20 @@ public class KeycloakAdminService {
      * Remplace le mot de passe (non temporaire) d'un utilisateur.
      */
     public void resetPassword(String keycloakUserId, String password) {
+        resetPassword(keycloakUserId, password, false);
+    }
+
+    /**
+     * Remplace le mot de passe d'un utilisateur (optionnellement marqué temporaire).
+     */
+    public void resetPassword(String keycloakUserId, String password, boolean temporary) {
+        if (isLocalMode()) {
+            localUserService.resetPassword(keycloakUserId, password, temporary);
+            return;
+        }
         try {
             CredentialRepresentation credential = new CredentialRepresentation();
-            credential.setTemporary(false);
+            credential.setTemporary(temporary);
             credential.setType(CredentialRepresentation.PASSWORD);
             credential.setValue(password);
             keycloak.realm(realm).users().get(keycloakUserId).resetPassword(credential);
@@ -409,6 +532,9 @@ public class KeycloakAdminService {
      */
     public void updateUserAttributes(String keycloakUserId, Map<String, List<String>> attributes) {
         if (attributes == null || attributes.isEmpty()) {
+            return;
+        }
+        if (isLocalMode()) {
             return;
         }
         try {
@@ -432,6 +558,9 @@ public class KeycloakAdminService {
      * @return true si le rôle a été créé, false s'il existait déjà
      */
     public boolean ensureRealmRoleExists(String roleName, String description) {
+        if (isLocalMode()) {
+            return false;
+        }
         RolesResource rolesResource = keycloak.realm(realm).roles();
         boolean exists = rolesResource.list().stream().anyMatch(role -> roleName.equals(role.getName()));
         if (exists) {

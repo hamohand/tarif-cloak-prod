@@ -6,6 +6,7 @@ import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -20,6 +21,9 @@ public class AuthController {
     private static final Logger logger = LoggerFactory.getLogger(AuthController.class);
     private final PendingRegistrationService pendingRegistrationService;
 
+    @Value("${box.registration-enabled:true}")
+    private boolean registrationEnabled;
+
     public AuthController(PendingRegistrationService pendingRegistrationService) {
         this.pendingRegistrationService = pendingRegistrationService;
         logger.info("AuthController initialized");
@@ -27,6 +31,15 @@ public class AuthController {
 
     @PostMapping("/register")
     public ResponseEntity<?> registerUser(@Valid @RequestBody UserRegistrationRequest registrationRequest) {
+        if (!registrationEnabled) {
+            logger.warn("Tentative d'auto-inscription bloquée (registration désactivée) pour {}",
+                    registrationRequest.getEmail());
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of(
+                            "error", "REGISTRATION_DISABLED",
+                            "message", "L'inscription publique est désactivée sur cette instance locale. Contactez l'administrateur de votre organisation."
+                    ));
+        }
         logger.info("=== Registration request received ===");
         logger.info("Username: {}", registrationRequest.getUsername());
         logger.info("Email: {}", registrationRequest.getEmail());
@@ -63,6 +76,13 @@ public class AuthController {
     
     @PostMapping("/send-confirmation-otp")
     public ResponseEntity<?> sendConfirmationOtp(@RequestParam String token) {
+        if (!registrationEnabled) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of(
+                            "error", "REGISTRATION_DISABLED",
+                            "message", "L'inscription publique est désactivée sur cette instance locale."
+                    ));
+        }
         logger.info("=== OTP confirmation bypassed for MVP ===");
         // Bypassed: On ne fait plus rien, on retourne un succès bidon pour ne pas casser l'ancien frontend si besoin
         return ResponseEntity.ok(Map.of(

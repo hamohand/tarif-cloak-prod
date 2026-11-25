@@ -2,6 +2,7 @@ package com.muhend.backend.auth.service;
 
 import com.muhend.backend.config.Roles;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -11,6 +12,7 @@ import org.springframework.stereotype.Component;
  * Un échec (Keycloak indisponible, droits insuffisants) est logué sans bloquer le démarrage.
  */
 @Component
+@ConditionalOnProperty(name = "auth.mode", havingValue = "keycloak", matchIfMissing = true)
 @Slf4j
 public class KeycloakRoleInitializer {
 

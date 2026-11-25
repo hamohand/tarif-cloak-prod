@@ -21,7 +21,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
@@ -243,6 +246,135 @@ public class PendingRegistrationService {
         
         sendCollaboratorInvitationEmail(pending, organization);
         return pending;
+    }
+
+    /**
+     * Crée ou réactive immédiatement un collaborateur en mode local (sans SMTP ni confirmation par email).
+     * Retourne un mot de passe temporaire copiable en un clic avec changement obligatoire à la première connexion.
+     */
+    @Transactional
+    public Map<String, Object> createCollaboratorDirectOnPrem(
+            String organizationKeycloakUserId,
+            CreateCollaboratorRequest request,
+            Integer maxUsersLimit) {
+        Organization organization = organizationRepository.findByKeycloakUserId(organizationKeycloakUserId)
+                .orElseThrow(() -> new IllegalArgumentException("Aucune organisation associée à ce compte."));
+
+        if (maxUsersLimit != null) {
+            int currentCount = organizationUserRepository.findByOrganizationId(organization.getId()).size();
+            if (currentCount >= maxUsersLimit) {
+                throw new IllegalArgumentException(
+                        "Plafond d'utilisateurs de votre licence atteint (" + maxUsersLimit + " utilisateurs maximum).");
+            }
+        }
+
+        String email = request.getEmail().trim().toLowerCase(Locale.ROOT);
+        String organizationEmail = organization.getEmail();
+        if (organizationEmail != null && organizationEmail.equalsIgnoreCase(email)) {
+            throw new IllegalArgumentException("L'email du collaborateur doit être différent de celui de l'organisation.");
+        }
+
+        String existingAccountId = findExistingAccountId(email, email);
+        String tempPassword = generateStrongTemporaryPassword(10);
+
+        if (existingAccountId != null) {
+            if (!isReusableAccount(existingAccountId)) {
+                throw new IllegalArgumentException(
+                        "Cet email est déjà associé à un compte rattaché à une organisation. Un collaborateur ne peut appartenir qu'à une seule organisation.");
+            }
+            collaboratorService.addUserToOrganization(organization.getId(), existingAccountId);
+            keycloakAdminService.updateUserAttributes(existingAccountId, Map.of(
+                    "account_type", List.of(Roles.COLLABORATOR),
+                    "organization_email", List.of(organization.getEmail())
+            ));
+            accountLifecycleService.reactivate(existingAccountId, false);
+            keycloakAdminService.resetPassword(existingAccountId, tempPassword, true);
+        } else {
+            jakarta.ws.rs.core.Response response = keycloakAdminService.createUser(
+                    email,
+                    email,
+                    tempPassword,
+                    request.getFirstName(),
+                    request.getLastName(),
+                    true,
+                    true,
+                    List.of("UPDATE_PASSWORD"),
+                    Map.of(
+                            "account_type", List.of(Roles.COLLABORATOR),
+                            "organization_email", List.of(organization.getEmail())
+                    ),
+                    true
+            );
+
+            int status = response.getStatus();
+            String keycloakUserId;
+            if (status >= 200 && status < 300) {
+                keycloakUserId = keycloakAdminService.getUserIdFromResponse(response);
+                if (keycloakUserId == null) {
+                    keycloakUserId = keycloakAdminService.getUserIdByUsername(email);
+                }
+                response.close();
+            } else if (status == jakarta.ws.rs.core.Response.Status.CONFLICT.getStatusCode()) {
+                response.close();
+                throw new IllegalArgumentException("Un utilisateur avec cet email existe déjà.");
+            } else {
+                String errorBody = response.hasEntity() ? response.readEntity(String.class) : "N/A";
+                response.close();
+                throw new RuntimeException("Erreur lors de la création du compte (status=" + status + ", body=" + errorBody + ")");
+            }
+
+            if (keycloakUserId == null) {
+                throw new RuntimeException("Impossible de récupérer l'identifiant du collaborateur créé.");
+            }
+
+            keycloakAdminService.assignRealmRoles(keycloakUserId, Roles.COLLABORATOR_ROLES);
+            collaboratorService.addUserToOrganization(organization.getId(), keycloakUserId);
+        }
+
+        if (emailService.isEmailDeliveryEnabled()) {
+            try {
+                emailService.sendCollaboratorInvitationEmail(
+                        email,
+                        request.getFirstName(),
+                        request.getLastName(),
+                        email,
+                        organization.getName(),
+                        organization.getEmail(),
+                        frontendUrl,
+                        tempPassword
+                );
+            } catch (Exception e) {
+                log.warn("[LOCAL] Email facultatif non envoyé à {} (collaborateur créé directement): {}",
+                        email, e.getMessage());
+            }
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("message", "Collaborateur créé immédiatement. Transmettez-lui son email et son mot de passe temporaire (à modifier à la première connexion).");
+        result.put("directCreated", true);
+        result.put("username", email);
+        result.put("collaboratorEmail", email);
+        result.put("temporaryPassword", tempPassword);
+        result.put("mustChangePassword", true);
+        return result;
+    }
+
+    private String generateStrongTemporaryPassword(int length) {
+        final String upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+        final String lower = "abcdefghjkmnpqrstuvwxyz";
+        final String digits = "23456789";
+        final String special = "!@#$%";
+        final String all = upper + lower + digits + special;
+
+        StringBuilder sb = new StringBuilder(length);
+        sb.append(upper.charAt(secureRandom.nextInt(upper.length())));
+        sb.append(lower.charAt(secureRandom.nextInt(lower.length())));
+        sb.append(digits.charAt(secureRandom.nextInt(digits.length())));
+        sb.append(special.charAt(secureRandom.nextInt(special.length())));
+        for (int i = 4; i < length; i++) {
+            sb.append(all.charAt(secureRandom.nextInt(all.length())));
+        }
+        return sb.toString();
     }
     
     /**

@@ -82,15 +82,51 @@ spring:
     from-name: ${SMTP_FROM_NAME:Enclume Numérique}
 
 # ===================================================
-# CONFIGURATION MESSAGING (Queues RabbitMQ)
+# CONFIGURATION AUTH / ÉDITION LOCALE / MESSAGING
 # ===================================================
+auth:
+  mode: ${AUTH_MODE:keycloak}
+
+app:
+  auth:
+    local:
+      jwt-secret: ${JWT_SECRET:}
+      jwt-expiration-seconds: ${LOCAL_JWT_EXPIRATION_SECONDS:43200}
+
 messaging:
+  mode: ${MESSAGING_MODE:rabbitmq}
   exchange:
     search: ${MESSAGING_EXCHANGE_SEARCH:search-exchange}
   queue:
     search-completed: ${MESSAGING_QUEUE_SEARCH_COMPLETED:search-completed-queue}
   routing-key:
     search-completed: ${MESSAGING_ROUTING_KEY_SEARCH_COMPLETED:search.completed}
+
+mail:
+  smtp:
+    enabled: ${SMTP_ENABLED:true}
+
+box:
+  id: ${BOX_ID:box-local-dz}
+  registration-enabled: ${REGISTRATION_ENABLED:true}
+  direct-collaborator-creation: ${DIRECT_COLLABORATOR_CREATION:false}
+  require-auth-all: ${REQUIRE_AUTH_ALL:false}
+  bootstrap:
+    enabled: ${BOOTSTRAP_ENABLED:false}
+    org-name: ${ORG_NAME:}
+    org-email: ${ORG_EMAIL:}
+    org-password: ${ORG_PASSWORD:}
+    org-address: ${ORG_ADDRESS:Algérie}
+    org-phone: ${ORG_PHONE:+213000000000}
+    org-activity-domain: ${ORG_ACTIVITY_DOMAIN:Commerce International}
+  license:
+    enabled: ${LICENSE_ENABLED:false}
+    public-key: ${LICENSE_PUBLIC_KEY:}
+    token: ${LICENSE_TOKEN:}
+    token-file: ${LICENSE_FILE:/data/license/license.jwt}
+    heartbeat-url: ${LICENSE_HEARTBEAT_URL:}
+    heartbeat-interval-ms: ${LICENSE_HEARTBEAT_INTERVAL_MS:43200000}
+    offline-grace-days: ${OFFLINE_GRACE_DAYS:30}
 
 # Configuration des retries, pour gérer les indisponibilités temporaires de ses dépendances. C'est une approche moderne et très robuste, souvent préférée dans les architectures microservices.
 resilience4j:
@@ -152,8 +188,10 @@ ollama:
 credits:
   positions10: ${CREDITS_POSITIONS10:15}   # Recherche Position10 (avec IA)
   positions6:  ${CREDITS_POSITIONS6:10}    # Recherche HS-code Position6 (avec IA)
+  positions4:  ${CREDITS_POSITIONS4:10}    # Recherche Position4 (avec IA)
   decode-p10:  ${CREDITS_DECODE_P10:5}     # Décodage inverse P10 (sans IA)
   decode:      ${CREDITS_DECODE:2}         # Décodage inverse HS (sans IA)
+  batch-item:  ${CREDITS_BATCH_ITEM:5}     # Batch par article (avec IA)
   default:     ${CREDITS_DEFAULT:1}        # Autres endpoints
 
 # ===================================================
@@ -274,3 +312,53 @@ logging:
     root: WARN
     com.muhend.backend: INFO
     org.springframework.security: WARN
+
+---
+# Profil LOCAL (4 conteneurs sans Keycloak, RabbitMQ ni Redis)
+spring:
+  config:
+    activate:
+      on-profile: local
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.amqp.RabbitAutoConfiguration
+
+management:
+  health:
+    rabbit:
+      enabled: false
+    mail:
+      enabled: false
+
+auth:
+  mode: ${AUTH_MODE:local}
+
+messaging:
+  mode: ${MESSAGING_MODE:http}
+
+mail:
+  smtp:
+    enabled: ${SMTP_ENABLED:false}
+
+box:
+  registration-enabled: ${REGISTRATION_ENABLED:false}
+  direct-collaborator-creation: ${DIRECT_COLLABORATOR_CREATION:true}
+  require-auth-all: ${REQUIRE_AUTH_ALL:true}
+  bootstrap:
+    enabled: ${BOOTSTRAP_ENABLED:true}
+  license:
+    enabled: ${LICENSE_ENABLED:true}
+
+springdoc:
+  swagger-ui:
+    url: ${SPRINGDOC_SWAGGER_UI_URL:/api/v3/api-docs}
+
+# Barème local : décodage inclus dans le socle annuel, facturation à la requête IA uniquement
+credits:
+  positions10: ${CREDITS_POSITIONS10:2}
+  positions6:  ${CREDITS_POSITIONS6:2}
+  positions4:  ${CREDITS_POSITIONS4:2}
+  decode-p10:  ${CREDITS_DECODE_P10:0}
+  decode:      ${CREDITS_DECODE:0}
+  batch-item:  ${CREDITS_BATCH_ITEM:1}
+  default:     ${CREDITS_DEFAULT:2}

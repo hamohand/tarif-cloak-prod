@@ -37,16 +37,24 @@ public class UsageLogService {
      */
     public void logUsage(String keycloakUserId, Long organizationId, String endpoint, String searchTerm, 
                         Integer tokens, Double costUsd) {
+        logUsage(keycloakUserId, organizationId, endpoint, searchTerm, tokens, costUsd, null);
+    }
+
+    /**
+     * Enregistre un log d'utilisation avec le nombre de crédits facturés figé au moment de la requête.
+     */
+    public void logUsage(String keycloakUserId, Long organizationId, String endpoint, String searchTerm,
+                        Integer tokens, Double costUsd, Integer creditsCharged) {
         // Convertir Double en BigDecimal pour la précision monétaire
         BigDecimal costUsdDecimal = costUsd != null ? BigDecimal.valueOf(costUsd) : null;
-        logUsageInternal(keycloakUserId, organizationId, endpoint, searchTerm, tokens, costUsdDecimal);
+        logUsageInternal(keycloakUserId, organizationId, endpoint, searchTerm, tokens, costUsdDecimal, creditsCharged);
     }
     
     /**
      * Méthode interne pour enregistrer un log avec BigDecimal.
      */
     private void logUsageInternal(String keycloakUserId, Long organizationId, String endpoint, String searchTerm, 
-                                  Integer tokens, BigDecimal costUsd) {
+                                  Integer tokens, BigDecimal costUsd, Integer creditsCharged) {
         try {
             UsageLog usageLog = new UsageLog();
             usageLog.setKeycloakUserId(keycloakUserId);
@@ -55,6 +63,7 @@ public class UsageLogService {
             usageLog.setSearchTerm(searchTerm);
             usageLog.setTokensUsed(tokens);
             usageLog.setCostUsd(costUsd);
+            usageLog.setCreditsCharged(creditsCharged);
             usageLog.setTimestamp(LocalDateTime.now());
             
             repository.save(usageLog);

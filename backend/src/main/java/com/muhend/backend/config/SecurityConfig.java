@@ -33,6 +33,9 @@ public class SecurityConfig {
     @Value("${keycloak.admin.client-id:backend-client}")
     private String clientId;
 
+    @Value("${box.require-auth-all:false}")
+    private boolean requireAuthAll;
+
     // SecurityFilterChain pour les endpoints publics (sans authentification OAuth2)
     // Doit être vérifiée en premier (ordre 1)
     // NOTE: Traefik enlève le préfixe /api avec stripprefix, donc les URIs arrivent sans /api
@@ -59,23 +62,25 @@ public class SecurityConfig {
         http
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .csrf(AbstractHttpConfigurer::disable)
-            .authorizeHttpRequests(authorize -> authorize
-                .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                // Les requêtes GET sur /pricing-plans sont publiques
-                .requestMatchers(HttpMethod.GET, "/pricing-plans/**").permitAll()
-                // Les requêtes GET sur /market-profiles sont publiques (lecture seule)
-                .requestMatchers(HttpMethod.GET, "/market-profiles/**").permitAll()
-                // Décodage tarifaire SQL gratuit (public avec limitation de débit par IP)
-                .requestMatchers(HttpMethod.GET, "/decode/**", "/decode-p10/**").permitAll()
-                // Statut des passerelles de paiement (public)
-                .requestMatchers(HttpMethod.GET, "/payments/providers-status").permitAll()
-                // Demandes de devis B2B (ouvert aux prospects sans compte et aux organisations connectées)
-                .requestMatchers(HttpMethod.POST, "/quote-requests").permitAll()
+            .authorizeHttpRequests(authorize -> {
+                authorize.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll();
+                if (!requireAuthAll) {
+                    // Les requêtes GET sur /pricing-plans sont publiques
+                    authorize.requestMatchers(HttpMethod.GET, "/pricing-plans/**").permitAll();
+                    // Les requêtes GET sur /market-profiles sont publiques (lecture seule)
+                    authorize.requestMatchers(HttpMethod.GET, "/market-profiles/**").permitAll();
+                    // Décodage tarifaire SQL gratuit (public avec limitation de débit par IP)
+                    authorize.requestMatchers(HttpMethod.GET, "/decode/**", "/decode-p10/**").permitAll();
+                    // Statut des passerelles de paiement (public)
+                    authorize.requestMatchers(HttpMethod.GET, "/payments/providers-status").permitAll();
+                    // Demandes de devis B2B (ouvert aux prospects sans compte et aux organisations connectées)
+                    authorize.requestMatchers(HttpMethod.POST, "/quote-requests").permitAll();
+                }
                 // Endpoint de recherche accessible aux utilisateurs avec le rôle USER ou ADMIN
-                .requestMatchers("/recherche/**").hasAnyRole("USER", "ADMIN")
+                authorize.requestMatchers("/recherche/**").hasAnyRole("USER", "ADMIN");
                 // Tous les autres endpoints nécessitent une authentification
-                .anyRequest().authenticated()
-            )
+                authorize.anyRequest().authenticated();
+            })
             .oauth2ResourceServer(oauth2 -> oauth2
                 .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter()))
             )

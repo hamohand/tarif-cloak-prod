@@ -3,8 +3,11 @@ package com.muhend.backend.organization.controller;
 import com.muhend.backend.auth.model.PendingRegistration;
 import com.muhend.backend.auth.service.KeycloakAdminService;
 import com.muhend.backend.auth.service.PendingRegistrationService;
+import com.muhend.backend.license.dto.LicenseStatusDto;
+import com.muhend.backend.license.service.LicenseService;
 import com.muhend.backend.organization.dto.CreateCollaboratorRequest;
 import com.muhend.backend.organization.dto.OrganizationDto;
+import com.muhend.backend.organization.dto.OrganizationMapper;
 import com.muhend.backend.organization.dto.OrganizationUserDto;
 import com.muhend.backend.organization.service.CollaboratorService;
 import com.muhend.backend.organization.service.OrganizationService;
@@ -17,6 +20,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -59,7 +63,15 @@ public class OrganizationAccountController {
     private final CollaboratorService collaboratorService;
     private final UsageLogRepository usageLogRepository;
     private final KeycloakAdminService keycloakAdminService;
-    
+    private final ObjectProvider<LicenseService> licenseServiceProvider;
+    private final OrganizationMapper organizationMapper;
+
+    @Value("${box.license.enabled:false}")
+    private boolean licenseEnabled;
+
+    @Value("${box.direct-collaborator-creation:false}")
+    private boolean directCollaboratorCreation;
+
     @Value("${BASE_REQUEST_PRICE:0.01}")
     private String baseRequestPriceStr;
     
@@ -125,6 +137,28 @@ public class OrganizationAccountController {
             // Si l'essai est définitivement terminé, cela signifie que le quota a été atteint
             if (trialPermanentlyExpired) {
                 status.put("message", "Le quota de l'essai gratuit a été atteint et est maintenant définitivement désactivé. Aucune requête HS-code n'est autorisée.");
+            }
+
+            if (licenseEnabled) {
+                LicenseService licenseService = licenseServiceProvider.getIfAvailable();
+                if (licenseService != null) {
+                    LicenseStatusDto license = planChangeService.enrichLicenseWithUsage(
+                            licenseService.getCurrentStatus(), organizationId);
+                    status.put("licenseValid", license.isValid());
+                    status.put("licenseState", license.getState());
+                    status.put("licenseExpiresAt", license.getExpiresAt());
+                    status.put("licensePlanName", license.getPlanName());
+                    status.put("licenseMessage", license.getMessage());
+                    status.put("totalQuota", license.getTotalQuota());
+                    status.put("quotaMode", license.getQuotaMode());
+                    status.put("creditsUsed", license.getCreditsUsed());
+                    status.put("creditsRemaining", license.getCreditsRemaining());
+                    status.put("quotaExhausted", license.getQuotaExhausted());
+                    status.put("packStartedAt", license.getPackStartedAt());
+                    if (!canMakeRequests && license.getMessage() != null) {
+                        status.put("message", license.getMessage());
+                    }
+                }
             }
             
             return ResponseEntity.ok(status);
@@ -205,6 +239,27 @@ public class OrganizationAccountController {
                     .body(Map.of("error", "AUTH_REQUIRED", "message", "Authentification requise"));
         }
         try {
+            if (directCollaboratorCreation) {
+                Integer maxUsersLimit = null;
+                if (licenseEnabled) {
+                    LicenseService licenseService = licenseServiceProvider.getIfAvailable();
+                    if (licenseService != null) {
+                        LicenseStatusDto license = licenseService.getCurrentStatus();
+                        if (!license.isValid()) {
+                            return ResponseEntity.badRequest().body(Map.of(
+                                    "error", "LICENSE_INVALID",
+                                    "message", license.getMessage() != null
+                                            ? license.getMessage()
+                                            : "Licence inactive (" + license.getState() + "). Activez une licence valide avant d'ajouter des collaborateurs."
+                            ));
+                        }
+                        maxUsersLimit = license.getMaxUsers();
+                    }
+                }
+                Map<String, Object> result = pendingRegistrationService.createCollaboratorDirectOnPrem(
+                        organizationUserId, request, maxUsersLimit);
+                return ResponseEntity.ok(result);
+            }
             PendingRegistration pendingRegistration = pendingRegistrationService.inviteCollaborator(organizationUserId, request);
             return ResponseEntity.ok(Map.of(
                     "message", "Invitation envoyée. Le collaborateur doit confirmer son compte via l'email reçu.",
@@ -418,17 +473,23 @@ public class OrganizationAccountController {
                         logMap.put("tokenCostUsd", tokenCostRounded.doubleValue()); // Coût des tokens en USD (pour admins uniquement)
                         logMap.put("totalCostUsd", requestPriceRounded.doubleValue()); // Prix de la requête dans devise marché
                         logMap.put("baseCostUsd", baseCost.setScale(3, RoundingMode.HALF_UP).doubleValue()); // BASE_REQUEST_PRICE
+                        logMap.put("credits", organizationMapper.computeCreditsForLog(usageLog));
                         logMap.put("timestamp", usageLog.getTimestamp().toString());
                         return logMap;
                     })
                     .collect(Collectors.toList());
-            
+
+            long totalCredits = logs.stream()
+                    .mapToLong(organizationMapper::computeCreditsForLog)
+                    .sum();
+
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("organizationId", organization.getId());
             response.put("organizationName", organization.getName());
             response.put("startDate", startDateTime.toString());
             response.put("endDate", endDateTime.toString());
             response.put("totalRequests", usageLogsWithNames.size());
+            response.put("totalCredits", totalCredits);
             response.put("usageLogs", usageLogsWithNames);
             
             return ResponseEntity.ok(response);

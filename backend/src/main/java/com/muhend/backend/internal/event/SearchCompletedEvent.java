@@ -27,5 +27,6 @@ public class SearchCompletedEvent implements Serializable {
     private String searchTerm;
     private Integer tokensUsed;
     private Double cost;
+    private Integer itemCount;
     private boolean success;
 }
