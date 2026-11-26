@@ -1088,7 +1088,7 @@ public class InvoiceService {
         long totalTokens = usageLogs.stream()
                 .mapToLong(log -> log.getTokensUsed() != null ? log.getTokensUsed() : 0)
                 .sum();
-        Integer planQuota = plan.getMonthlyQuota();
+        Integer planQuota = organization.getMonthlyQuota();
 
         // Générer le numéro de facture
         YearMonth yearMonth = YearMonth.from(startDate);
@@ -1205,7 +1205,7 @@ public class InvoiceService {
         long totalTokens = usageLogs.stream()
                 .mapToLong(log -> log.getTokensUsed() != null ? log.getTokensUsed() : 0)
                 .sum();
-        Integer planQuota = plan.getMonthlyQuota();
+        Integer planQuota = organization.getMonthlyQuota();
 
         YearMonth yearMonth = YearMonth.from(startDate);
         String baseNumber = generateInvoiceNumber(organizationId, yearMonth.getYear(), yearMonth.getMonthValue()) + "-TRIAL";

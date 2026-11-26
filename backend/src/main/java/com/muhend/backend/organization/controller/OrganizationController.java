@@ -174,9 +174,9 @@ public class OrganizationController {
 
     @PutMapping("/{id}/reset-plan")
     @Operation(
-        summary = "Réinitialiser le plan actuel",
-        description = "Réinitialise la date d'expiration (+30j) et le cycle de facturation pour remettre le quota à zéro. " +
-                     "Principalement utilisé pour prolonger les comptes Invités/Essai. " +
+        summary = "Renouveler la période d'essai",
+        description = "Renouvelle la période d'essai d'une organisation (+durée du plan d'essai, 30j par défaut), " +
+                     "remet la consommation et les alertes de quota à zéro, réactive l'organisation et incrémente le compteur trialRenewCount. " +
                      "Nécessite le rôle ADMIN.",
         security = @SecurityRequirement(name = "bearerAuth")
     )

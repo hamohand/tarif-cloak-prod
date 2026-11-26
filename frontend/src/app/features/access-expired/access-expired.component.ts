@@ -1,10 +1,11 @@
 import { Component } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { RouterLink } from '@angular/router';
 
 @Component({
   selector: 'app-access-expired',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, RouterLink],
   template: `
     <div class="expired-page">
       <div class="expired-container">
@@ -29,6 +30,21 @@ import { CommonModule } from '@angular/common';
         <p class="expired-footer">
           Nous vous remercions pour vos retours précieux qui nous aident à améliorer TCI.
         </p>
+
+        <div class="free-tools-box">
+          <p class="free-tools-title">Les outils gratuits restent accessibles sans limite :</p>
+          <div class="free-tools-links">
+            <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="contact-item free-tool-link">
+              <span>Décodeur par code (gratuit)</span>
+            </a>
+            <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'compare' }" class="contact-item free-tool-link">
+              <span>Comparateur DZ ↔ UE (gratuit)</span>
+            </a>
+            <a routerLink="/" class="contact-item free-tool-link">
+              <span>Accueil</span>
+            </a>
+          </div>
+        </div>
       </div>
     </div>
   `,
@@ -123,6 +139,25 @@ import { CommonModule } from '@angular/common';
       font-size: 0.8rem;
       color: var(--neu-text-muted);
       margin: 0;
+    }
+    .free-tools-box {
+      margin-top: 1.75rem;
+      padding-top: 1.25rem;
+      border-top: 1px solid rgba(163, 177, 198, 0.35);
+    }
+    .free-tools-title {
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--neu-text-heading);
+      margin: 0 0 0.75rem;
+    }
+    .free-tools-links {
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+    }
+    .free-tool-link {
+      color: #059669;
     }
 
     @media (max-width: 768px) {

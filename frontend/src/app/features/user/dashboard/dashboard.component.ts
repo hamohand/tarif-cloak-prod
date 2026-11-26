@@ -1,15 +1,17 @@
 import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { UserService, UserUsageStats, UserQuota, Organization } from '../../../core/services/user.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { CurrencyService } from '../../../core/services/currency.service';
+import { environment } from '../../../../environments/environment';
 import { take } from 'rxjs/operators';
 
 @Component({
   selector: 'app-user-dashboard',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, RouterLink],
   template: `
     <div class="dashboard-container">
       <h2>📊 Mon Tableau de Bord</h2>
@@ -81,7 +83,17 @@ import { take } from 'rxjs/operators';
                 }
               </div>
               @if (!quota.isUnlimited && quota.monthlyQuota && getOrgPercentage() >= 100) {
-                <p class="quota-exceeded-message">❌ Merci pour votre participation. Veuillez contacter l'administrateur si vous souhaitez continuer à tester.</p>
+                <div class="quota-exceeded-banner">
+                  <p class="quota-exceeded-message">
+                    ❌ {{ isBetaMode
+                      ? "Quota d'essai épuisé pour les recherches IA. Veuillez contacter l'administrateur si vous souhaitez continuer à tester."
+                      : "Le quota de recherche IA de votre organisation est épuisé." }}
+                    Le <strong>Décodeur officiel</strong> et le <strong>Comparateur DZ ↔ UE</strong> restent gratuits et illimités.
+                  </p>
+                  <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="btn-free-access">
+                    Accéder aux outils gratuits →
+                  </a>
+                </div>
               }
             </div>
           }
@@ -330,6 +342,24 @@ import { take } from 'rxjs/operators';
       color: var(--neu-accent-danger, #E53E3E);
       font-weight: 600;
       text-align: center;
+    }
+
+    .quota-exceeded-banner {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    .btn-free-access {
+      display: inline-block;
+      padding: 0.6rem 1.25rem;
+      border-radius: 12px;
+      background: var(--neu-accent-secondary, #38B2AC);
+      color: #fff;
+      font-weight: 600;
+      text-decoration: none;
+      box-shadow: var(--neu-extruded-sm, 5px 5px 10px rgba(163,177,198,0.5), -5px -5px 10px rgba(255,255,255,0.4));
     }
 
     .stats-grid {
@@ -620,6 +650,7 @@ export class UserDashboardComponent implements OnInit {
 
   private currentCurrencyCode = 'EUR'; // Par défaut, sera mis à jour dans ngOnInit
   private currentCurrencySymbol = '€'; // Par défaut, sera mis à jour dans ngOnInit
+  readonly isBetaMode = environment.betaMode === true;
 
   // Exposer Math pour le template
   Math = Math;

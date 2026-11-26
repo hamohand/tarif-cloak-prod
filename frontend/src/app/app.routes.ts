@@ -26,7 +26,6 @@ import { OrganizationStatsComponent } from './features/organization/organization
 import { QuoteRequestsComponent } from './features/organization/quote-requests.component';
 import { collaboratorGuard } from './core/guards/collaborator.guard';
 import { organizationGuard } from './core/guards/organization.guard';
-import { planRequiredGuard } from './core/guards/plan-required.guard';
 import { adminGuard } from './core/guards/admin.guard';
 import { ChoosePlanComponent } from './features/choose-plan/choose-plan.component';
 import { AccessExpiredComponent } from './features/access-expired/access-expired.component';
@@ -60,12 +59,12 @@ export const routes: Routes = [
   {
     path: 'dashboard',
     component: UserDashboardComponent,
-    canActivate: [authGuard, collaboratorGuard, planRequiredGuard]
+    canActivate: [authGuard, collaboratorGuard]
   },
   {
     path: 'alerts',
     component: AlertsComponent,
-    canActivate: [authGuard, collaboratorGuard, planRequiredGuard]
+    canActivate: [authGuard, collaboratorGuard]
   },
   {
     path: 'organization/account',

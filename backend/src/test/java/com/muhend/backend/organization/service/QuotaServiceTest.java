@@ -1,5 +1,6 @@
 package com.muhend.backend.organization.service;
 
+import com.muhend.backend.alert.repository.QuotaAlertRepository;
 import com.muhend.backend.organization.dto.OrganizationDto;
 import com.muhend.backend.organization.dto.OrganizationMapper;
 import com.muhend.backend.organization.exception.QuotaExceededException;
@@ -39,6 +40,12 @@ class QuotaServiceTest {
 
     @Mock
     private OrganizationMapper organizationMapper;
+
+    @Mock
+    private QuotaAlertRepository quotaAlertRepository;
+
+    @Mock
+    private CollaboratorService collaboratorService;
 
     @InjectMocks
     private QuotaService quotaService;
@@ -143,31 +150,68 @@ class QuotaServiceTest {
         when(organizationRepository.save(any(Organization.class))).thenReturn(organization);
         OrganizationDto dto = new OrganizationDto();
         dto.setMonthlyQuota(200);
-        when(organizationMapper.toDto(organization)).thenReturn(dto);
+        when(organizationMapper.toDtoWithUserCount(organization)).thenReturn(dto);
 
         OrganizationDto result = quotaService.updateMonthlyQuota(1L, 200);
 
         assertNotNull(result);
         assertEquals(200, result.getMonthlyQuota());
         assertEquals(200, organization.getMonthlyQuota());
+        verify(quotaAlertRepository).markAllAsReadForOrganization(1L);
         verify(organizationRepository).save(organization);
+        verify(organizationMapper).toDtoWithUserCount(organization);
     }
 
     @Test
     void testUpdateMonthlyQuota_WhenSettingQuotaToNull_ShouldSetUnlimitedQuota() {
         organization.setMonthlyQuota(100);
+        organization.setTrialPermanentlyExpired(true);
         when(organizationRepository.findById(1L)).thenReturn(Optional.of(organization));
         when(organizationRepository.save(any(Organization.class))).thenReturn(organization);
         OrganizationDto dto = new OrganizationDto();
         dto.setMonthlyQuota(null);
-        when(organizationMapper.toDto(organization)).thenReturn(dto);
+        when(organizationMapper.toDtoWithUserCount(organization)).thenReturn(dto);
 
         OrganizationDto result = quotaService.updateMonthlyQuota(1L, null);
 
         assertNotNull(result);
         assertNull(result.getMonthlyQuota());
         assertNull(organization.getMonthlyQuota());
+        assertFalse(organization.getTrialPermanentlyExpired());
+        verify(collaboratorService).reactivateAllCollaborators(organization);
+        verify(quotaAlertRepository).markAllAsReadForOrganization(1L);
         verify(organizationRepository).save(organization);
+    }
+
+    @Test
+    void testUpdateMonthlyQuota_WhenQuotaRaisedAboveUsage_ShouldReactivateTrialAndCollaborators() {
+        organization.setMonthlyQuota(50);
+        organization.setTrialPermanentlyExpired(true);
+        when(organizationRepository.findById(1L)).thenReturn(Optional.of(organization));
+        when(usageLogRepository.findByOrganizationIdAndTimestampBetween(eq(1L), any(LocalDateTime.class), any(LocalDateTime.class)))
+                .thenReturn(List.of());
+        when(organizationMapper.computeCredits(anyList())).thenReturn(80L);
+        when(organizationRepository.save(any(Organization.class))).thenReturn(organization);
+        OrganizationDto dto = new OrganizationDto();
+        dto.setMonthlyQuota(200);
+        when(organizationMapper.toDtoWithUserCount(organization)).thenReturn(dto);
+
+        OrganizationDto result = quotaService.updateMonthlyQuota(1L, 200);
+
+        assertEquals(200, result.getMonthlyQuota());
+        assertFalse(organization.getTrialPermanentlyExpired());
+        verify(collaboratorService).reactivateAllCollaborators(organization);
+        verify(quotaAlertRepository).markAllAsReadForOrganization(1L);
+    }
+
+    @Test
+    void testUpdateMonthlyQuota_WhenQuotaNegative_ShouldThrowException() {
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, () ->
+                quotaService.updateMonthlyQuota(1L, -1));
+
+        assertTrue(exception.getMessage().contains("négatif"));
+        verify(organizationRepository, never()).findById(any());
+        verify(organizationRepository, never()).save(any());
     }
 
     @Test
