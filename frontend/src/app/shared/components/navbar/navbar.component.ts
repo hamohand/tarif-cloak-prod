@@ -14,7 +14,7 @@ import { UserService } from '../../../core/services/user.service';
 import { EditionService } from '../../../core/services/edition.service';
 import { environment } from '../../../../environments/environment';
 import { AsyncPipe, CommonModule } from '@angular/common';
-import { take, map, catchError, switchMap } from 'rxjs/operators';
+import { take, map, catchError, switchMap, shareReplay } from 'rxjs/operators';
 import { of } from 'rxjs';
 
 @Component({
@@ -51,16 +51,8 @@ import { of } from 'rxjs';
 
       <div class="nav-links" [class.mobile-open]="mobileMenuOpen()">
         @if (isAuthenticated$ | async) {
-          @if (isOrganizationAccount$ | async) {
-            @if (canMakeRequests$ | async) {
-              <a routerLink="/" class="nav-link hscode-link" (click)="closeMobileMenu()">Positions tarifaires</a>
-            } @else {
-              <button class="nav-link hscode-link-blocked" (click)="openRenewalModal(); closeMobileMenu()">Positions tarifaires ⚠️</button>
-            }
-          } @else if (isCollaboratorAccount$ | async) {
-            @if (canMakeRequests$ | async) {
-              <a routerLink="/" class="nav-link hscode-link" (click)="closeMobileMenu()">Positions tarifaires</a>
-            }
+          @if ((isOrganizationAccount$ | async) || (isCollaboratorAccount$ | async)) {
+            <a routerLink="/" class="nav-link hscode-link" (click)="closeMobileMenu()">Positions tarifaires</a>
           } @else {
             <a routerLink="/" class="nav-link" (click)="closeMobileMenu()">Accueil إستقبال</a>
           }
@@ -165,18 +157,24 @@ import { of } from 'rxjs';
           
           @if (isBetaMode) {
             <h3>Quota Épuisé</h3>
-            <p>Merci pour votre participation. Veuillez contacter l'administrateur si vous souhaitez continuer à tester.</p>
+            <p>Merci pour votre participation. Veuillez contacter l'administrateur si vous souhaitez continuer les recherches IA (le décodage et la comparaison restent gratuits et illimités).</p>
             <div class="renewal-modal-actions">
               <button class="btn-modal btn-modal-primary" (click)="toggleContactPopup(); closeRenewalModal()">
                 💬 Contacter l'administrateur
               </button>
+              <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="btn-modal btn-modal-secondary" (click)="closeRenewalModal()">
+                Décodeur &amp; Comparateur (gratuit)
+              </a>
             </div>
           } @else {
-            <h3>Accès Positions tarifaires suspendu</h3>
-            <p>Votre plan est expiré ou votre quota de crédits est épuisé.</p>
+            <h3>Recherches IA suspendues</h3>
+            <p>Votre plan est expiré ou votre quota de crédits est épuisé. Les outils de décodage et de comparaison restent gratuits et illimités.</p>
             <div class="renewal-modal-actions">
               <a routerLink="/choose-plan" class="btn-modal btn-modal-primary" (click)="closeRenewalModal()">
                 Gérer mon plan
+              </a>
+              <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="btn-modal btn-modal-secondary" (click)="closeRenewalModal()">
+                Décodeur &amp; Comparateur (gratuit)
               </a>
             </div>
           }
@@ -203,27 +201,36 @@ import { of } from 'rxjs';
       </div>
     }
 
-    @if ((isAuthenticated$ | async) && (isOrganizationAccount$ | async)) {
-      @if (!(canMakeRequests$ | async)) {
-        <div class="trial-expired-banner">
-          @if (isBetaMode) {
-            <div class="banner-beta-message">
-              <p class="banner-beta-thanks">🙏 Merci pour votre participation à la phase bêta d'TCI !</p>
-              <p class="banner-beta-sub">Si vous désirez continuer, contactez l'administrateur.</p>
-            </div>
-            <div class="banner-actions">
+    @if ((isAuthenticated$ | async) && ((isOrganizationAccount$ | async) || (isCollaboratorAccount$ | async)) && !(canMakeRequests$ | async)) {
+      <div class="trial-expired-banner">
+        @if (isBetaMode) {
+          <div class="banner-beta-message">
+            <p class="banner-beta-thanks">🙏 Merci pour votre participation à la phase bêta de TCI !</p>
+            <p class="banner-beta-sub">Votre quota de recherche IA est épuisé ; le Décodeur officiel et le Comparateur DZ ↔ UE restent gratuits et illimités.</p>
+          </div>
+          <div class="banner-actions">
+            @if (isOrganizationAccount$ | async) {
               <button class="btn-banner btn-banner-primary" (click)="toggleContactPopup()">
                 💬 Contacter l'administrateur
               </button>
-            </div>
-          } @else {
-            <p>⚠️ L'accès Positions tarifaires est suspendu (plan expiré ou quota épuisé).</p>
-            <div class="banner-actions">
+            }
+            <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="btn-banner btn-banner-free">Décodeur gratuit</a>
+            <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'compare' }" class="btn-banner btn-banner-free">Comparateur DZ ↔ UE</a>
+          </div>
+        } @else {
+          <p>⚠️ Votre quota de recherche IA est épuisé (ou plan expiré) — le <strong>Décodeur officiel</strong> et le <strong>Comparateur DZ ↔ UE</strong> restent gratuits et illimités.</p>
+          <div class="banner-actions">
+            @if (isOrganizationAccount$ | async) {
               <a routerLink="/choose-plan" class="btn-banner btn-banner-primary">Gérer mon plan</a>
-            </div>
-          }
-        </div>
-      }
+            }
+            <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="btn-banner btn-banner-free">Décodeur gratuit</a>
+            <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'compare' }" class="btn-banner btn-banner-free">Comparateur DZ ↔ UE</a>
+          </div>
+        }
+      </div>
+    }
+
+    @if ((isAuthenticated$ | async) && (isOrganizationAccount$ | async)) {
       @if (layout.mobileSidebarOpen()) {
         <div class="sidebar-backdrop" (click)="layout.closeMobileSidebar()"></div>
       }
@@ -248,7 +255,6 @@ import { of } from 'rxjs';
             }
           </button>
         </div>
-
         <div class="org-nav-links">
           <a routerLink="/dashboard" routerLinkActive="router-link-active" class="org-nav-link" title="Tableau de bord" (click)="layout.closeMobileSidebar()">
             <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12L12 3l9 9"/><path d="M5 10v11h5v-6h4v6h5V10"/></svg>
@@ -757,6 +763,16 @@ import { of } from 'rxjs';
     }
 
     .btn-banner-secondary:hover { transform: translateY(-1px); box-shadow: var(--neu-extruded-hover); }
+
+    .trial-expired-banner a.btn-banner { text-decoration: none; display: inline-flex; align-items: center; }
+    .trial-expired-banner a.btn-banner-primary { color: white; }
+    .trial-expired-banner a.btn-banner-free,
+    .btn-banner-free {
+      background: rgba(16, 185, 129, 0.14);
+      color: #34D399;
+      border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+    .btn-banner-free:hover { background: rgba(16, 185, 129, 0.24); }
 
     /* ═══ ADMIN NAVBAR ═══ */
     .admin-navbar {
@@ -1295,7 +1311,8 @@ export class NavbarComponent implements OnInit, OnDestroy {
         return combineLatest([initialStatus$, this.orgCredits.credits$]).pipe(
           map(([statusAllowed, cred]) => (cred !== null ? cred.canMakeRequests : statusAllowed))
         );
-      })
+      }),
+      shareReplay({ bufferSize: 1, refCount: true })
     );
 
     // Charger le code pays du profil de marché configuré dans l'environnement

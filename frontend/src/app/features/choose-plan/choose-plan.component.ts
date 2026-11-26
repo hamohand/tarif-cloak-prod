@@ -1,5 +1,6 @@
 import { Component, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { RouterLink } from '@angular/router';
 import { PricingPlanService, PricingPlan } from '../../core/services/pricing-plan.service';
 import { PaymentService, PaymentProvidersStatus } from '../../core/services/payment.service';
 import { OrganizationAccountService } from '../../core/services/organization-account.service';
@@ -9,12 +10,23 @@ import { QuoteRequestFormComponent } from '../pricing/quote-request-form.compone
 @Component({
   selector: 'app-choose-plan',
   standalone: true,
-  imports: [CommonModule, QuoteRequestFormComponent],
+  imports: [CommonModule, RouterLink, QuoteRequestFormComponent],
   template: `
     <div class="choose-plan-page">
       <div class="choose-plan-container">
-        <h1 class="choose-plan-title">Votre période d'essai est terminée</h1>
-        <p class="choose-plan-subtitle">Choisissez un plan pour continuer à utiliser TCI.</p>
+        <h1 class="choose-plan-title">Crédits de recherche IA épuisés ou plan expiré</h1>
+        <p class="choose-plan-subtitle">Choisissez un plan pour réactiver les recherches assistées par IA.</p>
+
+        <div class="free-tools-banner">
+          <div class="free-tools-copy">
+            <strong>Les outils gratuits restent accessibles sans limite</strong>
+            <p>Continuez à consulter les nomenclatures officielles via le Décodage par code et la Comparaison DZ ↔ UE.</p>
+          </div>
+          <div class="free-tools-actions">
+            <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="btn-free-tool">Décodeur par code</a>
+            <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'compare' }" class="btn-free-tool">Comparateur DZ ↔ UE</a>
+          </div>
+        </div>
 
         @if (loading) {
           <div class="loading">Chargement des plans...</div>
@@ -109,8 +121,47 @@ import { QuoteRequestFormComponent } from '../pricing/quote-request-form.compone
     .choose-plan-subtitle {
       text-align: center;
       color: var(--neu-text-muted);
-      margin-bottom: 2rem;
+      margin-bottom: 1.5rem;
     }
+    .free-tools-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 1rem;
+      padding: 1rem 1.25rem;
+      margin-bottom: 1.5rem;
+      border-radius: var(--neu-radius-inner);
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.4);
+      color: var(--neu-text-heading);
+    }
+    .free-tools-copy strong {
+      display: block;
+      color: #047857;
+      margin-bottom: 0.25rem;
+    }
+    .free-tools-copy p {
+      margin: 0;
+      font-size: 0.88rem;
+      color: var(--neu-text-primary);
+    }
+    .free-tools-actions {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+    .btn-free-tool {
+      padding: 0.55rem 1rem;
+      border-radius: 10px;
+      background: #10B981;
+      color: #ffffff;
+      font-weight: 600;
+      font-size: 0.88rem;
+      text-decoration: none;
+      box-shadow: var(--neu-extruded-sm);
+    }
+    .btn-free-tool:hover { background: #059669; }
     .loading, .error-message {
       text-align: center;
       padding: 2rem;

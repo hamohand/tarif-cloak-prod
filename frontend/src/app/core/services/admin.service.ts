@@ -57,6 +57,14 @@ export interface Organization {
   phone?: string | null;
   marketVersion?: string | null;
   monthlyQuota?: number | null;
+  pricingPlanId?: number | null;
+  pricingPlanName?: string | null;
+  isTrialPlan?: boolean | null;
+  isPaidPlan?: boolean | null;
+  trialExpiresAt?: string | null;
+  trialPermanentlyExpired?: boolean | null;
+  monthlyPlanStartDate?: string | null;
+  monthlyPlanEndDate?: string | null;
   enabled?: boolean; // false = organisation désactivée
   createdAt: string;
   userCount?: number;
