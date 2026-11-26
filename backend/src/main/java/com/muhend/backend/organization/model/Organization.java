@@ -84,7 +84,7 @@ public class Organization {
     private LocalDate pendingPayPerRequestChangeDate; // Date à laquelle le changement vers Pay-per-Request prendra effet (fin du cycle si quota non dépassé)
 
     @Column(name = "trial_renew_count", nullable = false)
-    private Integer trialRenewCount = 0; // Nombre de fois que le plan d'essai a été renouvelé par l'admin (max 1)
+    private Integer trialRenewCount = 0; // Compteur cumulé des renouvellements de période d'essai par l'admin
 
     @Column(name = "enabled", nullable = false)
     private Boolean enabled = true; // false = organisation désactivée (aucun collaborateur ne peut utiliser l'application)

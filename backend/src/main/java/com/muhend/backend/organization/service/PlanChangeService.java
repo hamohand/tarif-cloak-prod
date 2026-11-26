@@ -219,7 +219,7 @@ public class PlanChangeService {
     }
 
     /**
-     * Réinitialise le plan actuel (comptes Invités/Essai ou clients prod).
+     * Renouvelle la période d'essai (comptes Invités/Essai) ou réinitialise le cycle d'essai.
      */
     @Transactional
     public OrganizationDto resetPlan(Long organizationId) {
@@ -227,16 +227,43 @@ public class PlanChangeService {
                 .orElseThrow(
                         () -> new IllegalArgumentException("Organisation non trouvée avec l'ID: " + organizationId));
 
+        int trialDays = 30;
+        if (organization.getPricingPlanId() != null) {
+            try {
+                PricingPlanDto plan = pricingPlanService.getPricingPlanById(organization.getPricingPlanId());
+                if (plan != null) {
+                    boolean isPaidPlan = (plan.getPricePerMonth() != null
+                            && plan.getPricePerMonth().compareTo(BigDecimal.ZERO) > 0)
+                            || (plan.getPricePerRequest() != null
+                                    && plan.getPricePerRequest().compareTo(BigDecimal.ZERO) > 0);
+                    if (isPaidPlan) {
+                        throw new IllegalStateException(
+                                "Impossible de renouveler une période d'essai pour une organisation disposant d'un plan payant.");
+                    }
+                    if (plan.getTrialPeriodDays() != null && plan.getTrialPeriodDays() > 0) {
+                        trialDays = plan.getTrialPeriodDays();
+                    }
+                }
+            } catch (IllegalStateException e) {
+                throw e;
+            } catch (Exception e) {
+                log.warn("Impossible de récupérer le plan {} lors du renouvellement d'essai: {}",
+                        organization.getPricingPlanId(), e.getMessage());
+            }
+        }
+
         LocalDateTime now = LocalDateTime.now();
         LocalDate today = LocalDate.now();
 
-        organization.setTrialExpiresAt(now.plusDays(30));
+        organization.setTrialExpiresAt(now.plusDays(trialDays));
         organization.setTrialPermanentlyExpired(false);
         organization.setMonthlyPlanStartDate(today);
-        organization.setMonthlyPlanEndDate(today.plusDays(30));
+        organization.setMonthlyPlanEndDate(today.plusDays(trialDays));
 
         int deletedLogs = usageLogRepository.deleteByOrganizationId(organizationId);
-        log.info("Historique effacé pour forcer la consommation à 0 : {} logs supprimés.", deletedLogs);
+        int deletedAlerts = quotaAlertRepository.deleteByOrganizationId(organizationId);
+        log.info("Historique effacé pour forcer la consommation à 0 : {} logs et {} alertes supprimés.",
+                deletedLogs, deletedAlerts);
 
         organization.setTrialRenewCount(
                 organization.getTrialRenewCount() == null ? 1 : organization.getTrialRenewCount() + 1);
@@ -244,12 +271,12 @@ public class PlanChangeService {
         organization = organizationRepository.save(organization);
         collaboratorService.reactivateAllCollaborators(organization);
 
-        log.info("Plan réinitialisé pour l'organisation {} (ID: {}). Nouveau cycle: {} -> {}, Expire le: {}, trialRenewCount={}",
-                organization.getName(), organizationId,
+        log.info("Période d'essai renouvelée (+{} jours) pour l'organisation {} (ID: {}). Nouveau cycle: {} -> {}, Expire le: {}, trialRenewCount={}",
+                trialDays, organization.getName(), organizationId,
                 organization.getMonthlyPlanStartDate(), organization.getMonthlyPlanEndDate(),
                 organization.getTrialExpiresAt(), organization.getTrialRenewCount());
 
-        return organizationMapper.toDto(organization);
+        return organizationMapper.toDtoWithUserCount(organization);
     }
 
     /**
@@ -357,7 +384,7 @@ public class PlanChangeService {
     /**
      * Vérifie si l'essai gratuit d'une organisation est expiré.
      */
-    @Transactional(readOnly = true)
+    @Transactional
     public boolean isTrialExpired(Organization organization) {
         if (organization.getTrialExpiresAt() == null) {
             return false;
@@ -380,6 +407,11 @@ public class PlanChangeService {
             }
         }
 
+        LocalDateTime now = LocalDateTime.now();
+        if (organization.getTrialExpiresAt().isBefore(now)) {
+            return true;
+        }
+
         Integer monthlyQuota = organization.getMonthlyQuota();
         if (monthlyQuota != null) {
             LocalDateTime startDateTime;
@@ -388,7 +420,6 @@ public class PlanChangeService {
                 startDateTime = organization.getMonthlyPlanStartDate().atStartOfDay();
                 endDateTime = organization.getMonthlyPlanEndDate().atTime(23, 59, 59, 999999999);
             } else {
-                LocalDateTime now = LocalDateTime.now();
                 startDateTime = now.withDayOfMonth(1).withHour(0).withMinute(0).withSecond(0).withNano(0);
                 endDateTime = now.withDayOfMonth(now.toLocalDate().lengthOfMonth())
                         .withHour(23).withMinute(59).withSecond(59).withNano(999999999);
@@ -398,6 +429,12 @@ public class PlanChangeService {
                     organization.getId(), startDateTime, endDateTime));
 
             if (currentUsage < monthlyQuota) {
+                if (Boolean.TRUE.equals(organization.getTrialPermanentlyExpired())) {
+                    organization.setTrialPermanentlyExpired(false);
+                    organizationRepository.save(organization);
+                    log.info("Essai réactivé pour l'organisation {}: quota relevé ({}/{})",
+                            organization.getId(), currentUsage, monthlyQuota);
+                }
                 log.debug("Essai non expiré pour l'organisation {}: quota non atteint ({}/{})",
                         organization.getId(), currentUsage, monthlyQuota);
                 return false;
@@ -412,23 +449,9 @@ public class PlanChangeService {
             return true;
         }
 
-        LocalDateTime now = LocalDateTime.now();
-        if (organization.getTrialExpiresAt().isBefore(now)) {
-            if (organization.getPricingPlanId() != null) {
-                try {
-                    PricingPlanDto plan = pricingPlanService.getPricingPlanById(organization.getPricingPlanId());
-                    boolean isPaidPlan = (plan.getPricePerMonth() != null
-                            && plan.getPricePerMonth().compareTo(BigDecimal.ZERO) > 0)
-                            || (plan.getPricePerRequest() != null
-                                    && plan.getPricePerRequest().compareTo(BigDecimal.ZERO) > 0);
-                    return !isPaidPlan;
-                } catch (Exception e) {
-                    log.warn("Impossible de récupérer le plan pour vérifier l'expiration de l'essai: {}",
-                            e.getMessage());
-                    return true;
-                }
-            }
-            return true;
+        if (Boolean.TRUE.equals(organization.getTrialPermanentlyExpired())) {
+            organization.setTrialPermanentlyExpired(false);
+            organizationRepository.save(organization);
         }
 
         return false;
@@ -601,25 +624,16 @@ public class PlanChangeService {
         }
 
         Integer monthlyQuota = organization.getMonthlyQuota();
-        if (organization.getPricingPlanId() != null) {
-            try {
-                PricingPlanDto plan = pricingPlanService.getPricingPlanById(organization.getPricingPlanId());
-                monthlyQuota = plan.getMonthlyQuota();
-            } catch (Exception e) {
-                log.warn("Impossible de récupérer le plan {} pour vérifier le quota: {}",
-                        organization.getPricingPlanId(), e.getMessage());
-            }
-        }
         if (monthlyQuota != null) {
             LocalDateTime start;
             LocalDateTime end;
             if (organization.getMonthlyPlanStartDate() != null && organization.getMonthlyPlanEndDate() != null) {
                 start = organization.getMonthlyPlanStartDate().atStartOfDay();
-                end = organization.getMonthlyPlanEndDate().atTime(23, 59, 59);
+                end = organization.getMonthlyPlanEndDate().atTime(23, 59, 59, 999999999);
             } else {
                 LocalDate today = LocalDate.now();
                 start = today.withDayOfMonth(1).atStartOfDay();
-                end = today.withDayOfMonth(today.lengthOfMonth()).atTime(23, 59, 59);
+                end = today.withDayOfMonth(today.lengthOfMonth()).atTime(23, 59, 59, 999999999);
             }
             long currentUsage = organizationMapper.computeCredits(usageLogRepository.findByOrganizationIdAndTimestampBetween(
                     organization.getId(), start, end));

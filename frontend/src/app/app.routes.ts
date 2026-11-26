@@ -26,7 +26,6 @@ import { OrganizationStatsComponent } from './features/organization/organization
 import { QuoteRequestsComponent } from './features/organization/quote-requests.component';
 import { collaboratorGuard } from './core/guards/collaborator.guard';
 import { organizationGuard } from './core/guards/organization.guard';
-import { planRequiredGuard } from './core/guards/plan-required.guard';
 import { adminGuard } from './core/guards/admin.guard';
 import { localRequireAuthGuard } from './core/guards/local-require-auth.guard';
 import { saasOnlyGuard } from './core/guards/saas-only.guard';
@@ -70,12 +69,12 @@ export const routes: Routes = [
   {
     path: 'dashboard',
     component: UserDashboardComponent,
-    canActivate: [authGuard, collaboratorGuard, planRequiredGuard]
+    canActivate: [authGuard, collaboratorGuard]
   },
   {
     path: 'alerts',
     component: AlertsComponent,
-    canActivate: [saasOnlyGuard, authGuard, collaboratorGuard, planRequiredGuard]
+    canActivate: [saasOnlyGuard, authGuard, collaboratorGuard]
   },
   {
     path: 'organization/account',

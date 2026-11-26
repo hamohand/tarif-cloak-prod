@@ -1,7 +1,11 @@
 import { Component, inject } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { CommonModule, AsyncPipe } from '@angular/common';
+import { combineLatest, of } from 'rxjs';
+import { catchError, map, shareReplay, switchMap } from 'rxjs/operators';
 import { AuthService } from '../../core/services/auth.service';
+import { EditionService } from '../../core/services/edition.service';
+import { OrganizationAccountService } from '../../core/services/organization-account.service';
 import { SearchStateService } from '../services/search-state.service';
 import { environment } from '../../../environments/environment';
 
@@ -42,22 +46,28 @@ import { environment } from '../../../environments/environment';
       </header>
 
       <nav class="workspace-nav" aria-label="Modes de recherche et décodage">
-        <a routerLink="search-position10" routerLinkActive="active" class="nav-pill">
+        <a routerLink="search-position10" routerLinkActive="active" class="nav-pill" [class.nav-pill-exhausted]="(isExhausted$ | async)">
           <span>Recherche {{ (state.selectedZone$ | async) === 'EU' ? 'NC8 (UE)' : 'P10 (DZ)' }}</span>
-          <span class="badge-cost">{{ (isAuthenticated$ | async) ? '15 cr' : '1 essai' }}</span>
+          <span class="badge-cost">{{ (isExhausted$ | async) ? 'Épuisé' : ((isAuthenticated$ | async) ? '15 cr' : '1 essai') }}</span>
         </a>
 
-        <a routerLink="search" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" class="nav-pill">
+        <a routerLink="search" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" class="nav-pill" [class.nav-pill-exhausted]="(isExhausted$ | async)">
           <span>HS-06 International</span>
-          <span class="badge-cost">{{ (isAuthenticated$ | async) ? '10 cr' : 'Essai' }}</span>
+          <span class="badge-cost">{{ (isExhausted$ | async) ? 'Épuisé' : ((isAuthenticated$ | async) ? '10 cr' : 'Essai') }}</span>
         </a>
 
         @if ((isAuthenticated$ | async) && !isBetaMode) {
-          <a routerLink="searchListLots" routerLinkActive="active" class="nav-pill">
+          <a routerLink="searchListLots" routerLinkActive="active" class="nav-pill" [class.nav-pill-exhausted]="(isExhausted$ | async)">
             <span>Liste CSV</span>
+            @if (isExhausted$ | async) {
+              <span class="badge-cost">Épuisé</span>
+            }
           </a>
-          <a routerLink="batch-search" routerLinkActive="active" class="nav-pill">
+          <a routerLink="batch-search" routerLinkActive="active" class="nav-pill" [class.nav-pill-exhausted]="(isExhausted$ | async)">
             <span>Batch</span>
+            @if (isExhausted$ | async) {
+              <span class="badge-cost">Épuisé</span>
+            }
           </a>
         }
 
@@ -81,6 +91,25 @@ import { environment } from '../../../environments/environment';
           <span class="badge-free">{{ (isAuthenticated$ | async) ? 'Gratuit' : 'Aperçu · 3/j' }}</span>
         </button>
       </nav>
+
+      @if (isExhausted$ | async) {
+        <div class="exhausted-info-bar" role="status">
+          <span>
+            Quota de recherche IA épuisé — Le <strong>Décodeur par code</strong> et le <strong>Comparateur DZ ↔ UE</strong> restent gratuits et illimités.
+          </span>
+          <div class="exhausted-actions">
+            <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="exhausted-free-btn">Décodeur par code</a>
+            <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'compare' }" class="exhausted-free-btn">Comparateur DZ ↔ UE</a>
+            @if (isOrganizationAccount$ | async) {
+              @if (isLocalMode()) {
+                <a routerLink="/organization/account" class="exhausted-plan-btn">Gérer la licence</a>
+              } @else if (!isBetaMode) {
+                <a routerLink="/choose-plan" class="exhausted-plan-btn">Gérer mon plan</a>
+              }
+            }
+          </div>
+        </div>
+      }
 
       <main class="tarif-main">
         <router-outlet></router-outlet>
@@ -288,6 +317,63 @@ import { environment } from '../../../environments/environment';
       border: 1px solid rgba(16, 185, 129, 0.3);
     }
 
+    .nav-pill-exhausted {
+      opacity: 0.72;
+      border-color: rgba(239, 68, 68, 0.3);
+    }
+
+    .nav-pill-exhausted .badge-cost {
+      background: rgba(239, 68, 68, 0.16);
+      color: #FCA5A5;
+    }
+
+    .exhausted-info-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 11px 14px;
+      margin-bottom: 16px;
+      border-radius: 10px;
+      background: rgba(16, 185, 129, 0.09);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      color: #E2E8F0;
+      font-size: 0.86rem;
+    }
+
+    .exhausted-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .exhausted-free-btn {
+      padding: 5px 11px;
+      border-radius: 7px;
+      background: rgba(16, 185, 129, 0.18);
+      border: 1px solid rgba(16, 185, 129, 0.4);
+      color: #34D399;
+      font-weight: 700;
+      font-size: 0.8rem;
+      text-decoration: none;
+    }
+
+    .exhausted-free-btn:hover { background: rgba(16, 185, 129, 0.28); }
+
+    .exhausted-plan-btn {
+      padding: 5px 11px;
+      border-radius: 7px;
+      background: rgba(245, 158, 11, 0.16);
+      border: 1px solid rgba(245, 158, 11, 0.4);
+      color: #FCD34D;
+      font-weight: 700;
+      font-size: 0.8rem;
+      text-decoration: none;
+    }
+
+    .exhausted-plan-btn:hover { background: rgba(245, 158, 11, 0.26); }
+
     .tarif-main { flex-grow: 1; }
 
     .tarif-footer {
@@ -308,10 +394,43 @@ import { environment } from '../../../environments/environment';
 })
 export class TarifComponent {
   private authService = inject(AuthService);
+  private editionService = inject(EditionService);
+  private organizationAccountService = inject(OrganizationAccountService);
   private router = inject(Router);
   public state = inject(SearchStateService);
+
   isAuthenticated$ = this.authService.isAuthenticated();
+  isOrganizationAccount$ = this.authService.isOrganizationAccount();
+  isCollaboratorAccount$ = this.authService.isCollaboratorAccount();
   isBetaMode = environment.betaMode === true;
+  isLocalMode = () => this.editionService.isLocalMode();
+
+  canMakeRequests$ = combineLatest([
+    this.isAuthenticated$,
+    this.isOrganizationAccount$,
+    this.isCollaboratorAccount$
+  ]).pipe(
+    switchMap(([isAuth, isOrg, isCollab]) => {
+      if (!isAuth || (!isOrg && !isCollab)) {
+        return of(true);
+      }
+      return this.organizationAccountService.getOrganizationStatus().pipe(
+        map(status => status.canMakeRequests),
+        catchError(() => of(true))
+      );
+    }),
+    shareReplay({ bufferSize: 1, refCount: true })
+  );
+
+  isExhausted$ = combineLatest([
+    this.isAuthenticated$,
+    this.isOrganizationAccount$,
+    this.isCollaboratorAccount$,
+    this.canMakeRequests$
+  ]).pipe(
+    map(([isAuth, isOrg, isCollab, canMake]) => isAuth && (isOrg || isCollab) && !canMake),
+    shareReplay({ bufferSize: 1, refCount: true })
+  );
 
   openComparator(): void {
     this.state.compareMode = true;

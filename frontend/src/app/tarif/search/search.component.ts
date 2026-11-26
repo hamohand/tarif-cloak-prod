@@ -9,6 +9,7 @@ import { catchError, map, retry, switchMap } from 'rxjs/operators';
 import { RegulatoryData, SearchService } from '../services/search.service';
 import { SearchResultItem, SearchStateService, TariffZone } from '../services/search-state.service';
 import { CustomsCardComponent } from '../components/customs-card/customs-card.component';
+import { environment } from '../../../environments/environment';
 
 interface GroupedP10 {
   code: string;
@@ -110,6 +111,18 @@ interface GroupedP4 {
             <div class="error-actions">
               <a routerLink="/auth/register" class="error-cta">Créer un compte entreprise gratuit →</a>
               <a routerLink="/auth/login" class="error-link">Se connecter</a>
+            </div>
+          } @else if (errorStatus === 429) {
+            <div class="error-actions">
+              <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="error-free-btn">Décodeur par code (gratuit)</a>
+              <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'compare' }" class="error-free-btn">Comparateur DZ ↔ UE (gratuit)</a>
+              @if (isOrganizationAccount) {
+                @if (isLocalMode) {
+                  <a routerLink="/organization/account" class="error-cta">Gérer la licence</a>
+                } @else if (!isBetaMode) {
+                  <a routerLink="/choose-plan" class="error-cta">Gérer mon plan</a>
+                }
+              }
             </div>
           }
         </div>
@@ -440,6 +453,17 @@ interface GroupedP4 {
       font-size: 0.88rem;
       text-decoration: underline;
     }
+    .error-free-btn {
+      padding: 5px 11px;
+      border-radius: 7px;
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(16, 185, 129, 0.38);
+      color: #34D399;
+      font-weight: 700;
+      font-size: 0.82rem;
+      text-decoration: none;
+    }
+    .error-free-btn:hover { background: rgba(16, 185, 129, 0.25); }
 
     .results h3 {
       margin: 0 0 14px;
@@ -608,6 +632,7 @@ export class SearchComponent implements OnInit, OnDestroy {
   groupedResults: GroupedP4[] | null = null;
   isLoading: boolean = false;
   error: string | null = null;
+  errorStatus: number | null = null;
   endpoint: 'positions6' | 'positions10' = 'positions6';
   zone: TariffZone = 'DZ';
   loadingStageIndex: number = 0;
@@ -655,6 +680,18 @@ export class SearchComponent implements OnInit, OnDestroy {
 
   get isAuthenticated(): boolean {
     return this.authService.isTokenValid();
+  }
+
+  get isOrganizationAccount(): boolean {
+    return this.authService.hasRole('ORGANIZATION');
+  }
+
+  get isLocalMode(): boolean {
+    return this.editionService.isLocalMode();
+  }
+
+  get isBetaMode(): boolean {
+    return environment.betaMode === true;
   }
 
   get isOnlineAi(): boolean {
@@ -726,6 +763,7 @@ export class SearchComponent implements OnInit, OnDestroy {
 
     this.isLoading = true;
     this.error = null;
+    this.errorStatus = null;
     this.groupedResults = null;
     this.startLoadingStages();
 
@@ -840,6 +878,7 @@ export class SearchComponent implements OnInit, OnDestroy {
         if ((err.status === 401 || err.status === 403) && this.authService.isTokenValid()) {
           this.authService.logout();
         }
+        this.errorStatus = typeof err?.status === 'number' ? err.status : null;
         this.error = err.message || 'Une erreur est survenue lors de la recherche.';
         this.isLoading = false;
       }

@@ -4,12 +4,14 @@ import com.muhend.backend.auth.service.KeycloakAdminService;
 import com.muhend.backend.organization.model.Organization;
 import com.muhend.backend.organization.model.OrganizationUser;
 import com.muhend.backend.organization.repository.OrganizationUserRepository;
+import com.muhend.backend.pricing.repository.PricingPlanRepository;
 import com.muhend.backend.usage.model.UsageLog;
 import com.muhend.backend.usage.repository.UsageLogRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -23,6 +25,7 @@ public class OrganizationMapper {
     private final OrganizationUserRepository organizationUserRepository;
     private final KeycloakAdminService keycloakAdminService;
     private final UsageLogRepository usageLogRepository;
+    private final PricingPlanRepository pricingPlanRepository;
 
     @Value("${credits.positions10:15}")
     private int creditsPositions10;
@@ -41,10 +44,12 @@ public class OrganizationMapper {
 
     public OrganizationMapper(OrganizationUserRepository organizationUserRepository,
                               KeycloakAdminService keycloakAdminService,
-                              UsageLogRepository usageLogRepository) {
+                              UsageLogRepository usageLogRepository,
+                              PricingPlanRepository pricingPlanRepository) {
         this.organizationUserRepository = organizationUserRepository;
         this.keycloakAdminService = keycloakAdminService;
         this.usageLogRepository = usageLogRepository;
+        this.pricingPlanRepository = pricingPlanRepository;
     }
 
     /**
@@ -61,6 +66,23 @@ public class OrganizationMapper {
         dto.setPhone(organization.getPhone());
         dto.setMonthlyQuota(organization.getMonthlyQuota());
         dto.setPricingPlanId(organization.getPricingPlanId());
+        if (organization.getPricingPlanId() != null) {
+            pricingPlanRepository.findById(organization.getPricingPlanId()).ifPresentOrElse(plan -> {
+                dto.setPricingPlanName(plan.getName());
+                boolean paid = (plan.getPricePerMonth() != null && plan.getPricePerMonth().compareTo(BigDecimal.ZERO) > 0)
+                        || (plan.getPricePerRequest() != null && plan.getPricePerRequest().compareTo(BigDecimal.ZERO) > 0);
+                boolean trial = !paid && ((plan.getTrialPeriodDays() != null && plan.getTrialPeriodDays() > 0)
+                        || organization.getTrialExpiresAt() != null);
+                dto.setIsPaidPlan(paid);
+                dto.setIsTrialPlan(trial);
+            }, () -> {
+                dto.setIsPaidPlan(false);
+                dto.setIsTrialPlan(organization.getTrialExpiresAt() != null);
+            });
+        } else {
+            dto.setIsPaidPlan(false);
+            dto.setIsTrialPlan(organization.getTrialExpiresAt() != null);
+        }
         dto.setMarketVersion(organization.getMarketVersion());
         dto.setTrialExpiresAt(organization.getTrialExpiresAt());
         dto.setTrialPermanentlyExpired(organization.getTrialPermanentlyExpired());

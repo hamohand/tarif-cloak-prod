@@ -32,12 +32,17 @@ Chart.register(...registerables);
           <div class="alert-content">
             <h3>⚠️ Action requise : Choisissez un plan tarifaire</h3>
             <p>
-              Le quota de votre essai gratuit a été atteint et est maintenant <strong>définitivement désactivé</strong> pour votre organisation.
-              Aucune requête HS-code n'est autorisée pour tous les collaborateurs jusqu'à ce qu'un nouveau plan soit sélectionné.
+              Le quota de votre essai gratuit a été atteint. Les <strong>recherches assistées par IA</strong> sont désormais désactivées pour votre organisation jusqu'à la sélection d'un nouveau plan.
+              Les outils de <strong>décodage par code</strong> et de <strong>comparaison DZ ↔ UE</strong> restent gratuits et illimités.
             </p>
             <p class="alert-action">
-              <strong>Veuillez sélectionner un plan tarifaire ci-dessous pour continuer à utiliser le service.</strong>
+              <strong>Veuillez sélectionner un plan tarifaire ci-dessous pour réactiver la recherche IA.</strong>
             </p>
+            <div class="renewal-actions">
+              <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="btn btn-secondary" style="text-decoration: none; display: inline-flex; align-items: center;">
+                Décodeur &amp; Comparateur (gratuit)
+              </a>
+            </div>
           </div>
         </div>
       }
@@ -47,11 +52,11 @@ Chart.register(...registerables);
         <div class="renewal-alert">
           <div class="alert-content">
             @if (isPlanExpired()) {
-              <h3>Plan expiré — accès bloqué</h3>
-              <p>Votre plan a expiré le <strong>{{ formatDate(organization.monthlyPlanEndDate!) }}</strong>. Aucune requête HS-code n'est autorisée jusqu'au renouvellement.</p>
+              <h3>Plan expiré — recherches IA suspendues</h3>
+              <p>Votre plan a expiré le <strong>{{ formatDate(organization.monthlyPlanEndDate!) }}</strong>. Seules les recherches assistées par IA sont suspendues jusqu'au renouvellement ; le décodage et la comparaison restent en accès libre.</p>
             } @else {
-              <h3>Quota épuisé — accès bloqué</h3>
-              <p>Le quota de crédits de votre plan est atteint. Aucun crédit supplémentaire n'est autorisé jusqu'au renouvellement.</p>
+              <h3>Quota épuisé — recherches IA suspendues</h3>
+              <p>Le quota de crédits de votre plan est atteint. Aucune recherche assistée par IA supplémentaire n'est autorisée jusqu'au renouvellement ; le décodage et la comparaison restent gratuits et illimités.</p>
             }
             @if (currentPlan) {
               <p class="alert-action">Plan actuel : <strong>{{ currentPlan.name }}</strong>
@@ -70,6 +75,9 @@ Chart.register(...registerables);
               } @else {
                 <a routerLink="/choose-plan" class="btn btn-renew">Gérer mon plan</a>
               }
+              <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="btn btn-secondary" style="text-decoration: none; display: inline-flex; align-items: center; margin-top: 0.75rem;">
+                Décodeur &amp; Comparateur (gratuit)
+              </a>
             </div>
           </div>
         </div>
@@ -130,12 +138,12 @@ Chart.register(...registerables);
             <div class="current-plan">
               <div class="plan-info">
                 <p><strong>Plan actuel :</strong> {{ currentPlan?.name ?? 'Invité' }}</p>
-                <p><strong>Crédits offerts :</strong> {{ currentPlan?.monthlyQuota ?? 500 | number }} crédits</p>
+                <p><strong>Crédits alloués :</strong> {{ organization.monthlyQuota != null ? (organization.monthlyQuota | number) + ' crédits' : 'Illimité' }}</p>
                 @if (currentPlan?.trialPeriodDays) {
                   <p><strong>Durée :</strong> {{ currentPlan!.trialPeriodDays }} jours</p>
                 }
                 @if (organization.trialExpiresAt) {
-                  <p><strong>Expire le :</strong> {{ formatRenewalDate(organization.trialExpiresAt) }}</p>
+                  <p><strong>Expire le :</strong> {{ formatDate(organization.trialExpiresAt) }}</p>
                 }
               </div>
               <p class="beta-plan-note">
@@ -162,9 +170,13 @@ Chart.register(...registerables);
                   </p>
                   @if (currentPlan.trialPeriodDays) {
                     <p><strong>Période d'essai:</strong> Valable {{ currentPlan.trialPeriodDays }} jours</p>
+                    @if (organization.trialExpiresAt) {
+                      <p><strong>Expire le:</strong> {{ formatDate(organization.trialExpiresAt) }}</p>
+                    }
+                    <p><strong>Quota:</strong> {{ organization.monthlyQuota != null ? (organization.monthlyQuota | number) + ' crédits' : 'Illimité' }}</p>
                   } @else if (currentPlan.pricePerMonth !== null && currentPlan.pricePerMonth !== undefined && currentPlan.pricePerMonth > 0) {
-                    @if (currentPlan.monthlyQuota) {
-                      <p><strong>Quota:</strong> {{ currentPlan.monthlyQuota | number }} crédits/mois</p>
+                    @if (organization.monthlyQuota != null) {
+                      <p><strong>Quota:</strong> {{ organization.monthlyQuota | number }} crédits/mois</p>
                     } @else {
                       <p><strong>Quota:</strong> Illimité</p>
                     }
@@ -174,7 +186,7 @@ Chart.register(...registerables);
                   } @else if (currentPlan.pricePerRequest !== null && currentPlan.pricePerRequest !== undefined) {
                     <p><strong>Quota:</strong> Facturation à la requête</p>
                   } @else {
-                    <p><strong>Quota:</strong> Illimité</p>
+                    <p><strong>Quota:</strong> {{ organization.monthlyQuota != null ? (organization.monthlyQuota | number) + ' crédits/mois' : 'Illimité' }}</p>
                   }
                 </div>
               } @else {

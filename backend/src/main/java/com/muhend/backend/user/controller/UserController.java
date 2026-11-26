@@ -8,8 +8,6 @@ import com.muhend.backend.organization.exception.UserNotAssociatedException;
 import com.muhend.backend.organization.service.OrganizationService;
 import com.muhend.backend.organization.service.PlanChangeService;
 import com.muhend.backend.organization.service.QuotaService;
-import com.muhend.backend.pricing.dto.PricingPlanDto;
-import com.muhend.backend.pricing.service.PricingPlanService;
 import com.muhend.backend.usage.model.UsageLog;
 import com.muhend.backend.usage.repository.UsageLogRepository;
 import org.springframework.beans.factory.ObjectProvider;
@@ -57,7 +55,6 @@ public class UserController {
     private final QuotaService quotaService;
     private final PlanChangeService planChangeService;
     private final UsageLogRepository usageLogRepository;
-    private final PricingPlanService pricingPlanService;
     private final ObjectProvider<LicenseService> licenseServiceProvider;
 
     @Value("${box.license.enabled:false}")
@@ -156,12 +153,21 @@ public class UserController {
                 .map(this::toUsageLogMap)
                 .toList();
 
-            // Statistiques du mois en cours (pour l'affichage du quota)
-            LocalDateTime startOfMonth = LocalDateTime.now().withDayOfMonth(1).withHour(0).withMinute(0).withSecond(0).withNano(0);
-            LocalDateTime endOfMonth = LocalDateTime.now().withDayOfMonth(LocalDateTime.now().toLocalDate().lengthOfMonth())
-                    .withHour(23).withMinute(59).withSecond(59).withNano(999999999);
-            
-            long monthlyCredits = quotaService.computeUserCredits(userId, startOfMonth, endOfMonth);
+            // Récupérer l'organisation pour aligner la période du quota sur le cycle de facturation
+            OrganizationDto organization = organizationService.getOrganizationById(organizationId);
+            LocalDateTime quotaStart;
+            LocalDateTime quotaEnd;
+            if (organization != null && organization.getMonthlyPlanStartDate() != null && organization.getMonthlyPlanEndDate() != null) {
+                quotaStart = organization.getMonthlyPlanStartDate().atStartOfDay();
+                quotaEnd = organization.getMonthlyPlanEndDate().atTime(23, 59, 59, 999999999);
+            } else {
+                LocalDateTime now = LocalDateTime.now();
+                quotaStart = now.withDayOfMonth(1).withHour(0).withMinute(0).withSecond(0).withNano(0);
+                quotaEnd = now.withDayOfMonth(now.toLocalDate().lengthOfMonth())
+                        .withHour(23).withMinute(59).withSecond(59).withNano(999999999);
+            }
+
+            long monthlyCredits = quotaService.computeUserCredits(userId, quotaStart, quotaEnd);
 
             Map<String, Object> stats = new LinkedHashMap<>();
             stats.put("totalRequests", totalRequests);
@@ -171,10 +177,9 @@ public class UserController {
             stats.put("recentUsage", recentUsage);
             
             // Ajouter les informations de quota (l'utilisateur a toujours une organisation)
-            OrganizationDto organization = organizationService.getOrganizationById(organizationId);
             if (organization != null) {
                 Map<String, Object> quotaInfo = buildEffectiveQuotaMetrics(
-                        organization, organizationId, userId, startOfMonth, endOfMonth, monthlyCredits);
+                        organization, organizationId, userId, quotaStart, quotaEnd, monthlyCredits);
                 stats.put("quotaInfo", quotaInfo);
             }
 
@@ -370,17 +375,7 @@ public class UserController {
                 return licenseService.getCurrentStatus().getMonthlyQuota();
             }
         }
-        Integer currentMonthlyQuota = organization.getMonthlyQuota();
-        if (organization.getPricingPlanId() != null) {
-            try {
-                PricingPlanDto plan = pricingPlanService.getPricingPlanById(organization.getPricingPlanId());
-                currentMonthlyQuota = plan.getMonthlyQuota();
-            } catch (Exception e) {
-                log.warn("Impossible de récupérer le plan {} pour l'organisation {}: {}",
-                        organization.getPricingPlanId(), organization.getId(), e.getMessage());
-            }
-        }
-        return currentMonthlyQuota;
+        return organization.getMonthlyQuota();
     }
 }
 
