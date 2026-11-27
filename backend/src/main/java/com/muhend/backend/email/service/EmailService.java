@@ -1,17 +1,26 @@
 package com.muhend.backend.email.service;
 
 import jakarta.mail.MessagingException;
+import jakarta.mail.Session;
+import jakarta.mail.internet.MimeBodyPart;
 import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.internet.MimeMultipart;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
+import org.springframework.web.util.HtmlUtils;
 import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.Context;
 
+import java.io.UnsupportedEncodingException;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
+import java.util.Properties;
+import java.util.UUID;
 
 /**
  * Service pour l'envoi d'emails.
@@ -35,6 +44,110 @@ public class EmailService {
 
     @Value("${spring.profiles.active:prod}")
     private String activeProfile;
+
+    private String resolveFromEmail() {
+        return (fromEmail != null && !fromEmail.isBlank()) ? fromEmail.trim() : "noreply@enclume-numerique.com";
+    }
+
+    private String resolveFromName() {
+        return (fromName != null && !fromName.isBlank()) ? fromName.trim() : "Enclume Numérique";
+    }
+
+    private String extractDomain(String email) {
+        if (email != null) {
+            int atIndex = email.indexOf('@');
+            if (atIndex >= 0 && atIndex < email.length() - 1) {
+                String domain = email.substring(atIndex + 1).trim();
+                if (!domain.isEmpty()) {
+                    return domain;
+                }
+            }
+        }
+        return "enclume-numerique.com";
+    }
+
+    private MimeMessage createMimeMessage(String fromAddress) {
+        MimeMessage base = mailSender.createMimeMessage();
+        Session session = base != null ? base.getSession() : null;
+        if (session == null) {
+            session = Session.getInstance(new Properties());
+        }
+        String domain = extractDomain(fromAddress);
+        return new MimeMessage(session) {
+            @Override
+            protected void updateMessageID() throws MessagingException {
+                setHeader("Message-ID", "<" + UUID.randomUUID() + "@" + domain + ">");
+            }
+        };
+    }
+
+    private String htmlToPlainText(String html) {
+        if (html == null || html.isBlank()) {
+            return "";
+        }
+        String withoutBlocks = html
+                .replaceAll("(?is)<style[^>]*>.*?</style>", "")
+                .replaceAll("(?is)<script[^>]*>.*?</script>", "")
+                .replaceAll("(?i)<br\\s*/?>", "\n")
+                .replaceAll("(?i)</(?:p|div|tr|li|h[1-6])>", "\n");
+        String stripped = withoutBlocks.replaceAll("<[^>]+>", " ");
+        String unescaped = HtmlUtils.htmlUnescape(stripped);
+        String[] lines = unescaped.replace("\r\n", "\n").replace('\r', '\n').split("\n");
+        StringBuilder result = new StringBuilder();
+        boolean previousBlank = true;
+        for (String line : lines) {
+            String normalized = line.replaceAll("[ \\t\\x0B\\f\\u00A0]+", " ").trim();
+            if (normalized.isEmpty()) {
+                if (!previousBlank) {
+                    result.append('\n');
+                    previousBlank = true;
+                }
+            } else {
+                result.append(normalized).append('\n');
+                previousBlank = false;
+            }
+        }
+        return result.toString().trim();
+    }
+
+    private MimeMessage createPreparedMessage(
+            String to,
+            String subject,
+            String plainText,
+            String htmlContent,
+            boolean autoSubmitted) throws MessagingException, UnsupportedEncodingException {
+        String from = resolveFromEmail();
+        String fromNameValue = resolveFromName();
+        MimeMessage message = createMimeMessage(from);
+        MimeMessageHelper helper = new MimeMessageHelper(message, MimeMessageHelper.MULTIPART_MODE_NO, "UTF-8");
+
+        helper.setFrom(from, fromNameValue);
+        helper.setTo(to != null ? to : "");
+        helper.setSubject(subject != null ? subject : "");
+        helper.setSentDate(new Date());
+
+        String safePlainText = (plainText != null && !plainText.isBlank())
+                ? plainText
+                : htmlToPlainText(htmlContent);
+        if (safePlainText.isBlank()) {
+            safePlainText = subject != null ? subject : "";
+        }
+
+        MimeMultipart alternative = new MimeMultipart("alternative");
+        MimeBodyPart textPart = new MimeBodyPart();
+        textPart.setText(safePlainText, "UTF-8", "plain");
+        MimeBodyPart htmlPart = new MimeBodyPart();
+        htmlPart.setText(htmlContent != null ? htmlContent : "", "UTF-8", "html");
+        alternative.addBodyPart(textPart);
+        alternative.addBodyPart(htmlPart);
+        message.setContent(alternative);
+
+        if (autoSubmitted) {
+            message.setHeader("Auto-Submitted", "auto-generated");
+            message.setHeader("X-Auto-Response-Suppress", "All");
+        }
+        return message;
+    }
 
     /**
      * Envoie un email de notification pour une nouvelle facture.
@@ -70,16 +183,13 @@ public class EmailService {
                 throw new RuntimeException("Le template d'email a généré un contenu vide");
             }
 
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-            String from = fromEmail != null ? fromEmail : "noreply@enclume-numerique.com";
-            String fromNameValue = fromName != null ? fromName : "Enclume Numérique";
-            
-            helper.setFrom(from, fromNameValue);
-            helper.setTo(toEmail != null ? toEmail : "");
-            helper.setSubject("Nouvelle facture disponible - " + (invoiceNumber != null ? invoiceNumber : ""));
-            helper.setText(htmlContent, true);
+            String subject = "Nouvelle facture disponible - " + (invoiceNumber != null ? invoiceNumber : "");
+            MimeMessage message = createPreparedMessage(
+                    toEmail != null ? toEmail : "",
+                    subject,
+                    htmlToPlainText(htmlContent),
+                    htmlContent,
+                    true);
 
             mailSender.send(message);
             log.info("Email de notification de facture envoyé à {} pour la facture {}", toEmail, invoiceNumber);
@@ -155,16 +265,13 @@ public class EmailService {
                 throw new RuntimeException("Le template d'email a généré un contenu vide");
             }
 
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-            String from = fromEmail != null ? fromEmail : "noreply@enclume-numerique.com";
-            String fromNameValue = fromName != null ? fromName : "Enclume Numérique";
-            
-            helper.setFrom(from, fromNameValue);
-            helper.setTo(toEmail != null ? toEmail : "");
-            helper.setSubject("⚠️ Facture en retard - " + (invoiceNumber != null ? invoiceNumber : "") + " (" + daysOverdue + " jour(s) de retard)");
-            helper.setText(htmlContent, true);
+            String subject = "Facture en retard - " + (invoiceNumber != null ? invoiceNumber : "") + " (" + daysOverdue + " jour(s) de retard)";
+            MimeMessage message = createPreparedMessage(
+                    toEmail != null ? toEmail : "",
+                    subject,
+                    htmlToPlainText(htmlContent),
+                    htmlContent,
+                    true);
 
             mailSender.send(message);
             log.info("Email de rappel de facture en retard envoyé à {} pour la facture {} ({} jours de retard)", 
@@ -251,20 +358,15 @@ public class EmailService {
                 throw new RuntimeException("Le template d'email a généré un contenu vide");
             }
 
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-            String from = fromEmail != null ? fromEmail : "noreply@enclume-numerique.com";
-            String fromNameValue = fromName != null ? fromName : "Enclume Numérique";
-            
-            helper.setFrom(from, fromNameValue);
-            helper.setTo(organizationEmail != null ? organizationEmail : "");
-            
-            String subject = isExistingOrganization 
+            String subject = isExistingOrganization
                 ? "Nouvelle demande d'inscription - " + (organizationName != null ? organizationName : "")
                 : "Confirmation de création d'organisation - " + (organizationName != null ? organizationName : "");
-            helper.setSubject(subject);
-            helper.setText(htmlContent, true);
+            MimeMessage message = createPreparedMessage(
+                    organizationEmail != null ? organizationEmail : "",
+                    subject,
+                    htmlToPlainText(htmlContent),
+                    htmlContent,
+                    true);
 
             mailSender.send(message);
             log.info("Email de confirmation d'inscription envoyé à {} pour l'organisation {}", 
@@ -317,18 +419,13 @@ public class EmailService {
                 throw new RuntimeException("Le template d'invitation collaborateur a généré un contenu vide");
             }
 
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-            String from = fromEmail != null ? fromEmail : "noreply@enclume-numerique.com";
-            String fromNameValue = fromName != null ? fromName : "Enclume Numérique";
-
-            helper.setFrom(from, fromNameValue);
-            helper.setTo(collaboratorEmail);
-
             String subject = "Invitation à rejoindre " + (organizationName != null ? organizationName : "votre organisation");
-            helper.setSubject(subject);
-            helper.setText(htmlContent, true);
+            MimeMessage message = createPreparedMessage(
+                    collaboratorEmail,
+                    subject,
+                    htmlToPlainText(htmlContent),
+                    htmlContent,
+                    true);
 
             mailSender.send(message);
             log.info("Invitation collaborateur envoyée à {} pour l'organisation {}", collaboratorEmail, organizationName);
@@ -347,29 +444,26 @@ public class EmailService {
      */
     public void sendOtpEmail(String toEmail, String firstName, String otpCode) {
         try {
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-            String from = fromEmail != null ? fromEmail : "noreply@enclume-numerique.com";
-            String fromNameValue = fromName != null ? fromName : "Enclume Numérique";
-
-            helper.setFrom(from, fromNameValue);
-            helper.setTo(toEmail);
-            helper.setSubject("Votre code de vérification – Enclume Numérique");
-
             String name = (firstName != null && !firstName.isBlank()) ? firstName : "Collaborateur";
-            String html = "<div style='font-family:sans-serif;max-width:480px;margin:auto;padding:2rem;'>"
+            String safeOtp = otpCode != null ? otpCode : "";
+            String html = "<!DOCTYPE html><html lang='fr'><head><meta charset='UTF-8'></head><body>"
+                + "<div style='font-family:sans-serif;max-width:480px;margin:auto;padding:2rem;'>"
                 + "<h2 style='color:#0f172a;'>Code de vérification</h2>"
-                + "<p>Bonjour <strong>" + name + "</strong>,</p>"
+                + "<p>Bonjour <strong>" + HtmlUtils.htmlEscape(name) + "</strong>,</p>"
                 + "<p>Voici votre code de vérification pour confirmer votre compte :</p>"
                 + "<div style='font-size:2.5rem;font-weight:bold;letter-spacing:.5rem;color:#f59e0b;"
                 + "background:#1e293b;padding:1rem 2rem;border-radius:8px;text-align:center;margin:1.5rem 0;'>"
-                + otpCode + "</div>"
+                + HtmlUtils.htmlEscape(safeOtp) + "</div>"
                 + "<p style='color:#64748b;font-size:.9rem;'>Ce code est valable <strong>10 minutes</strong>.</p>"
                 + "<p style='color:#64748b;font-size:.9rem;'>Si vous n'avez pas demandé ce code, ignorez cet email.</p>"
-                + "</div>";
+                + "</div></body></html>";
 
-            helper.setText(html, true);
+            MimeMessage message = createPreparedMessage(
+                    toEmail,
+                    "Votre code de vérification – Enclume Numérique",
+                    htmlToPlainText(html),
+                    html,
+                    true);
             mailSender.send(message);
             log.info("OTP envoyé à {}", toEmail);
         } catch (Exception e) {
@@ -430,16 +524,13 @@ public class EmailService {
                 throw new RuntimeException("Le template d'email a généré un contenu vide");
             }
 
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-            String from = fromEmail != null ? fromEmail : "noreply@enclume-numerique.com";
-            String fromNameValue = fromName != null ? fromName : "Enclume Numérique";
-            
-            helper.setFrom(from, fromNameValue);
-            helper.setTo(toEmail != null ? toEmail : "");
-            helper.setSubject("Changement de plan tarifaire - " + (organizationName != null ? organizationName : ""));
-            helper.setText(htmlContent, true);
+            String subject = "Changement de plan tarifaire - " + (organizationName != null ? organizationName : "");
+            MimeMessage message = createPreparedMessage(
+                    toEmail != null ? toEmail : "",
+                    subject,
+                    htmlToPlainText(htmlContent),
+                    htmlContent,
+                    true);
 
             mailSender.send(message);
             log.info("Email de notification de changement de plan envoyé à {} pour l'organisation {}", 
@@ -505,31 +596,22 @@ public class EmailService {
         }
         
         try {
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-            String from = fromEmail != null ? fromEmail : "noreply@enclume-numerique.com";
-            String fromNameValue = fromName != null ? fromName : "Enclume Numérique";
-            
-            helper.setFrom(from, fromNameValue);
-            helper.setTo(adminEmail);
-            helper.setSubject("Nouvelle création de compte - " + (organizationName != null ? organizationName : "Organisation"));
-            
-            // Créer le contenu HTML simple
+            String subject = "Nouvelle création de compte - " + (organizationName != null ? organizationName : "Organisation");
             String htmlContent = buildNewOrganizationNotificationHtml(organizationName, organizationAddress);
-            if (htmlContent != null && !htmlContent.trim().isEmpty()) {
-                helper.setText(htmlContent, true);
-            } else {
-                // Fallback en cas de problème avec le HTML
-                String plainText = String.format(
-                    "Une nouvelle organisation a été créée sur la plateforme HS-code.\n\n" +
+            String plainText = String.format(
+                    "Une nouvelle organisation a été créée sur la plateforme Enclume Numérique.\n\n" +
                     "Nom de l'entreprise : %s\n" +
                     "Adresse : %s",
                     organizationName != null ? organizationName : "Non renseigné",
                     organizationAddress != null ? organizationAddress : "Non renseignée"
-                );
-                helper.setText(plainText, false);
-            }
+            );
+
+            MimeMessage message = createPreparedMessage(
+                    adminEmail.trim(),
+                    subject,
+                    plainText,
+                    htmlContent,
+                    true);
 
             mailSender.send(message);
             log.info("Notification admin envoyée à {} pour la nouvelle organisation {}", adminEmail, organizationName);
@@ -546,12 +628,12 @@ public class EmailService {
      * Construit le contenu HTML de la notification admin pour une nouvelle organisation.
      */
     private String buildNewOrganizationNotificationHtml(String organizationName, String organizationAddress) {
-        String safeName = organizationName != null ? organizationName : "Non renseigné";
-        String safeAddress = organizationAddress != null ? organizationAddress : "Non renseignée";
+        String safeName = HtmlUtils.htmlEscape(organizationName != null ? organizationName : "Non renseigné");
+        String safeAddress = HtmlUtils.htmlEscape(organizationAddress != null ? organizationAddress : "Non renseignée");
         
         StringBuilder html = new StringBuilder();
         html.append("<!DOCTYPE html>");
-        html.append("<html>");
+        html.append("<html lang=\"fr\">");
         html.append("<head>");
         html.append("<meta charset=\"UTF-8\">");
         html.append("<style>");
@@ -569,7 +651,7 @@ public class EmailService {
         html.append("<h1>Nouvelle création de compte</h1>");
         html.append("</div>");
         html.append("<div class=\"content\">");
-        html.append("<p>Une nouvelle organisation a été créée sur la plateforme HS-code.</p>");
+        html.append("<p>Une nouvelle organisation a été créée sur la plateforme Enclume Numérique.</p>");
         html.append("<div class=\"info\">");
         html.append("<p><span class=\"label\">Nom de l'entreprise :</span> ").append(safeName).append("</p>");
         html.append("<p><span class=\"label\">Adresse :</span> ").append(safeAddress).append("</p>");
@@ -582,7 +664,7 @@ public class EmailService {
     }
 
     /**
-     * Envoie une notification à l'administrateur lors d'une nouvelle demande de devis B2B.
+     * Envoie une notification à l'administrateur lors d'une nouvelle demande de devis B2B ou d'activation sur facture.
      */
     public void sendNewQuoteRequestNotificationEmail(
             String adminEmail,
@@ -596,38 +678,61 @@ public class EmailService {
         }
 
         try {
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
+            String displayName = (contactName != null && !contactName.isBlank()) ? contactName.trim() : "Prospect";
+            boolean isInvoiceActivation = messageText != null
+                    && messageText.toLowerCase(Locale.ROOT).contains("activation sur facture");
+            String headerTitle = isInvoiceActivation
+                    ? "Demande d'activation de forfait"
+                    : "Nouvelle demande de devis";
+            String subject = (isInvoiceActivation
+                    ? "Demande d'activation de forfait TCI - "
+                    : "Nouvelle demande de devis TCI - ") + displayName;
 
-            String from = fromEmail != null ? fromEmail : "noreply@enclume-numerique.com";
-            String fromNameValue = fromName != null ? fromName : "Enclume Numérique";
+            String rawContactEmail = (contactEmail != null && !contactEmail.isBlank()) ? contactEmail.trim() : "-";
+            String originText = organizationId != null
+                    ? "Organisation #" + organizationId
+                    : "Prospect public (sans compte)";
+            String rawMessage = (messageText != null && !messageText.isBlank())
+                    ? messageText.trim()
+                    : "(Aucun message)";
+            String baseFrontendUrl = getFrontendUrl();
+            String adminQuoteUrl = (baseFrontendUrl.endsWith("/")
+                    ? baseFrontendUrl.substring(0, baseFrontendUrl.length() - 1)
+                    : baseFrontendUrl) + "/admin/quote-requests";
 
-            helper.setFrom(from, fromNameValue);
-            helper.setTo(adminEmail.trim());
-            if (contactEmail != null && !contactEmail.isBlank()) {
-                helper.setReplyTo(contactEmail.trim());
-            }
-            helper.setSubject("Nouvelle demande de devis TCI - " + (contactName != null ? contactName : "Prospect"));
+            String plainText = headerTitle + "\n\n"
+                    + "Contact : " + displayName + " (" + rawContactEmail + ")\n"
+                    + "Origine : " + originText + "\n\n"
+                    + "Message :\n"
+                    + rawMessage + "\n\n"
+                    + "Traiter la demande dans l'espace d'administration :\n"
+                    + adminQuoteUrl;
 
-            String safeName = org.springframework.web.util.HtmlUtils.htmlEscape(contactName != null ? contactName : "-");
-            String safeEmail = org.springframework.web.util.HtmlUtils.htmlEscape(contactEmail != null ? contactEmail : "-");
-            String safeOrg = organizationId != null ? "Organisation #" + organizationId : "Prospect public (sans compte)";
-            String safeMessage = org.springframework.web.util.HtmlUtils.htmlEscape(
-                    messageText != null && !messageText.isBlank() ? messageText : "(Aucun message)"
-            ).replace("\n", "<br/>");
+            String safeName = HtmlUtils.htmlEscape(displayName);
+            String safeEmail = HtmlUtils.htmlEscape(rawContactEmail);
+            String emailHtml = !"-".equals(rawContactEmail)
+                    ? "<a href=\"mailto:" + safeEmail + "\">" + safeEmail + "</a>"
+                    : "-";
+            String safeOrg = HtmlUtils.htmlEscape(originText);
+            String safeMessage = HtmlUtils.htmlEscape(rawMessage).replace("\n", "<br/>");
+            String safeAdminUrl = HtmlUtils.htmlEscape(adminQuoteUrl);
 
-            String html = "<!DOCTYPE html><html><head><meta charset=\"UTF-8\"></head><body style=\"font-family:Arial,sans-serif;color:#333;\">"
+            String html = "<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"UTF-8\"></head>"
+                    + "<body style=\"font-family:Arial,sans-serif;color:#333;line-height:1.5;\">"
                     + "<div style=\"max-width:600px;margin:0 auto;padding:20px;\">"
                     + "<div style=\"background:#1e3c72;color:#fff;padding:18px;border-radius:6px 6px 0 0;\">"
-                    + "<h2 style=\"margin:0;\">Nouvelle demande de devis</h2></div>"
-                    + "<div style=\"background:#f9f9f9;padding:20px;border:1px solid #e5e7eb;\">"
-                    + "<p><strong>Contact :</strong> " + safeName + " (" + safeEmail + ")</p>"
-                    + "<p><strong>Origine :</strong> " + safeOrg + "</p>"
-                    + "<p><strong>Message :</strong></p>"
-                    + "<div style=\"background:#fff;padding:12px;border-left:4px solid #1e3c72;\">" + safeMessage + "</div>"
+                    + "<h2 style=\"margin:0;font-size:18px;\">" + HtmlUtils.htmlEscape(headerTitle) + "</h2></div>"
+                    + "<div style=\"background:#f9f9f9;padding:20px;border:1px solid #e5e7eb;border-radius:0 0 6px 6px;\">"
+                    + "<p style=\"margin:0 0 10px;\"><strong>Contact :</strong> " + safeName + " (" + emailHtml + ")</p>"
+                    + "<p style=\"margin:0 0 12px;\"><strong>Origine :</strong> " + safeOrg + "</p>"
+                    + "<p style=\"margin:0 0 6px;\"><strong>Détails de la demande :</strong></p>"
+                    + "<div style=\"background:#fff;padding:12px;border-left:4px solid #1e3c72;margin-bottom:16px;\">" + safeMessage + "</div>"
+                    + "<p style=\"margin:0;\"><a href=\"" + safeAdminUrl + "\" style=\"color:#1e3c72;font-weight:bold;\">"
+                    + "Consulter et traiter la demande dans l'interface d'administration</a></p>"
                     + "</div></div></body></html>";
 
-            helper.setText(html, true);
+            // Ne pas forcer Reply-To vers un domaine externe sur une notification interne afin d'éviter les filtres anti-phishing
+            MimeMessage message = createPreparedMessage(adminEmail.trim(), subject, plainText, html, true);
             mailSender.send(message);
             log.info("Notification admin de demande de devis envoyée à {} (contact={})", adminEmail, contactEmail);
         } catch (Exception e) {
