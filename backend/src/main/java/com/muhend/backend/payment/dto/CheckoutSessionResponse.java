@@ -5,7 +5,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * DTO pour la réponse d'une session de checkout (ou repli facture/virement).
+ * DTO pour la réponse d'une session de checkout (ou repli virement bancaire).
  */
 @Data
 @NoArgsConstructor
@@ -13,7 +13,7 @@ import lombok.NoArgsConstructor;
 public class CheckoutSessionResponse {
 
     private String sessionId; // ID de la session Stripe / Chargily ou référence de repli
-    private String url; // URL de redirection externe ou route interne de demande sur facture
+    private String url; // URL de redirection externe ou route interne de demande d'activation par virement
     private String publishableKey; // Clé publique Stripe (pour le frontend)
     private boolean manualInvoiceFallback; // true si la passerelle en ligne n'est pas configurée
     private String message; // Message explicatif pour le frontend

@@ -5,6 +5,7 @@ import { PricingPlanService, PricingPlan } from '../../core/services/pricing-pla
 import { PaymentService, PaymentProvidersStatus } from '../../core/services/payment.service';
 import { OrganizationAccountService } from '../../core/services/organization-account.service';
 import { CurrencyService, MarketCode } from '../../core/services/currency.service';
+import { BillingPeriod } from '../../core/services/quote-request.service';
 import { QuoteRequestFormComponent } from '../pricing/quote-request-form.component';
 
 @Component({
@@ -33,12 +34,25 @@ import { QuoteRequestFormComponent } from '../pricing/quote-request-form.compone
         } @else if (error) {
           <div class="error-message">{{ error }}</div>
         } @else {
-          @if (currentPlanId) {
+          @if (currentPlan) {
             <div class="renew-section">
-              <h2>Renouveler votre plan actuel</h2>
-              <button class="btn btn-renew" (click)="renewCurrentPlan()" [disabled] ="checkoutLoading">
-                {{ checkoutLoading ? 'Redirection...' : 'Renouveler ' + (currentPlanName || 'votre plan') }}
-              </button>
+              <h2>Renouveler votre plan actuel ({{ currentPlan.name }})</h2>
+              @if (canPayOnline(currentPlan)) {
+                <button class="btn btn-renew" (click)="subscribe(currentPlan, 'MONTHLY')" [disabled]="checkoutLoading">
+                  {{ checkoutLoading ? 'Redirection...' : 'Renouveler ' + currentPlan.name }}
+                </button>
+              } @else {
+                <div class="renew-actions-row">
+                  <button class="btn btn-renew" (click)="subscribe(currentPlan, 'MONTHLY')" [disabled]="checkoutLoading">
+                    Demander l'activation pour 1 mois
+                  </button>
+                  @if (currentPlan.pricePerYear != null && currentPlan.pricePerYear > 0) {
+                    <button class="btn btn-renew-annual" (click)="subscribe(currentPlan, 'ANNUAL')" [disabled]="checkoutLoading">
+                      Demander l'activation pour 1 an
+                    </button>
+                  }
+                </div>
+              }
             </div>
             <div class="separator">
               <span>ou choisissez un autre plan</span>
@@ -72,9 +86,22 @@ import { QuoteRequestFormComponent } from '../pricing/quote-request-form.compone
                     }
                   </ul>
                 }
-                <button class="btn btn-subscribe" (click)="subscribe(plan)" [disabled]="checkoutLoading">
-                  {{ checkoutLoading ? 'Traitement...' : (canPayOnline(plan) ? 'Souscrire en ligne' : "Demander l'activation sur facture") }}
-                </button>
+                @if (canPayOnline(plan)) {
+                  <button class="btn btn-subscribe" (click)="subscribe(plan, 'MONTHLY')" [disabled]="checkoutLoading">
+                    {{ checkoutLoading ? 'Traitement...' : 'Souscrire en ligne' }}
+                  </button>
+                } @else {
+                  <div class="card-actions">
+                    <button class="btn btn-subscribe" (click)="subscribe(plan, 'MONTHLY')" [disabled]="checkoutLoading">
+                      Demander l'activation pour 1 mois
+                    </button>
+                    @if (plan.pricePerYear != null && plan.pricePerYear > 0) {
+                      <button class="btn btn-subscribe-annual" (click)="subscribe(plan, 'ANNUAL')" [disabled]="checkoutLoading">
+                        Demander l'activation pour 1 an
+                      </button>
+                    }
+                  </div>
+                }
               </div>
             }
           </div>
@@ -83,14 +110,17 @@ import { QuoteRequestFormComponent } from '../pricing/quote-request-form.compone
     </div>
 
     <app-quote-request-form
-      [showForm]="showInvoiceModal"
-      modalTitle="Activer ce forfait sur facture / virement"
-      submitLabel="Envoyer la demande d'activation"
+      [showForm]="showTransferModal"
+      [modalTitle]="transferModalTitle"
+      [submitLabel]="transferSubmitLabel"
       [defaultContactName]="orgName"
       [defaultContactEmail]="orgEmail"
-      [defaultMessage]="invoiceRequestMessage"
-      (formClosed)="showInvoiceModal = false"
-      (quoteSubmitted)="showInvoiceModal = false">
+      [defaultMessage]="transferRequestMessage"
+      [pricingPlanId]="selectedPlanId"
+      [billingPeriod]="selectedBillingPeriod"
+      [planSummary]="selectedPlanSummary"
+      [marketCode]="orgMarketVersion"
+      (formClosed)="showTransferModal = false">
     </app-quote-request-form>
   `,
   styles: [`
@@ -120,7 +150,7 @@ import { QuoteRequestFormComponent } from '../pricing/quote-request-form.compone
       padding: 3rem 1rem;
     }
     .choose-plan-container {
-      max-width: 900px;
+      max-width: 960px;
       width: 100%;
     }
     .choose-plan-title {
@@ -182,7 +212,6 @@ import { QuoteRequestFormComponent } from '../pricing/quote-request-form.compone
     }
     .error-message { color: var(--neu-accent-danger); }
 
-    /* Renew section as inset container */
     .renew-section {
       text-align: center;
       padding: 1.75rem;
@@ -196,6 +225,12 @@ import { QuoteRequestFormComponent } from '../pricing/quote-request-form.compone
       font-size: 1.1rem;
       margin-bottom: 1rem;
       color: var(--neu-accent);
+    }
+    .renew-actions-row {
+      display: flex;
+      gap: 0.75rem;
+      justify-content: center;
+      flex-wrap: wrap;
     }
     .separator {
       text-align: center;
@@ -221,7 +256,6 @@ import { QuoteRequestFormComponent } from '../pricing/quote-request-form.compone
       gap: 1.5rem;
     }
 
-    /* Plan cards — extruded with hover lift */
     .plan-card {
       background: var(--neu-card-violet, linear-gradient(145deg, #EAE8F8, #DDDAF0));
       box-shadow: var(--neu-extruded);
@@ -286,8 +320,15 @@ import { QuoteRequestFormComponent } from '../pricing/quote-request-form.compone
       font-weight: 700;
     }
 
+    .card-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+      margin-top: auto;
+    }
+
     .btn {
-      padding: 0.75rem 1.5rem;
+      padding: 0.75rem 1.25rem;
       border: none;
       border-radius: var(--neu-radius-inner);
       font-weight: 600;
@@ -295,33 +336,27 @@ import { QuoteRequestFormComponent } from '../pricing/quote-request-form.compone
       transition: all 0.3s ease;
       min-height: 44px;
     }
-    .btn:focus-visible {
-      outline: 2px solid var(--neu-accent);
-      outline-offset: 2px;
-    }
     .btn:disabled {
       background: var(--neu-bg);
       color: var(--neu-text-muted);
       box-shadow: var(--neu-inset);
       cursor: not-allowed;
     }
-    .btn-renew {
+    .btn-renew, .btn-subscribe {
       background: var(--neu-accent);
       color: white;
-      font-size: 1rem;
       box-shadow: var(--neu-extruded-sm);
     }
-    .btn-renew:hover:not(:disabled) {
-      transform: translateY(-1px);
-      box-shadow: var(--neu-extruded-hover);
-    }
-    .btn-subscribe {
-      background: var(--neu-accent);
-      color: white;
-      margin-top: auto;
+    .btn-renew-annual, .btn-subscribe-annual {
+      background: var(--neu-bg);
+      color: var(--neu-accent);
       box-shadow: var(--neu-extruded-sm);
+      border: 1px solid rgba(108, 99, 255, 0.3);
     }
-    .btn-subscribe:hover:not(:disabled) {
+    .btn-renew:hover:not(:disabled),
+    .btn-subscribe:hover:not(:disabled),
+    .btn-renew-annual:hover:not(:disabled),
+    .btn-subscribe-annual:hover:not(:disabled) {
       transform: translateY(-1px);
       box-shadow: var(--neu-extruded-hover);
     }
@@ -346,15 +381,19 @@ export class ChoosePlanComponent implements OnInit {
   private currencyService = inject(CurrencyService);
 
   paidPlans: PricingPlan[] = [];
-  currentPlanId: number | null = null;
-  currentPlanName: string | null = null;
+  currentPlan: PricingPlan | null = null;
   orgMarketVersion: MarketCode = this.currencyService.getSelectedMarket();
   orgName = '';
   orgEmail = '';
   orgCountry = '';
   providersStatus: PaymentProvidersStatus = { chargilyConfigured: true, stripeConfigured: false };
-  showInvoiceModal = false;
-  invoiceRequestMessage = '';
+  showTransferModal = false;
+  transferModalTitle = 'Activation par virement bancaire';
+  transferSubmitLabel = 'Envoyer la demande';
+  transferRequestMessage = '';
+  selectedPlanId: number | null = null;
+  selectedBillingPeriod: BillingPeriod | null = null;
+  selectedPlanSummary = '';
   loading = true;
   checkoutLoading = false;
   error: string | null = null;
@@ -402,8 +441,7 @@ export class ChoosePlanComponent implements OnInit {
         if (orgPlanId) {
           const current = plans.find(p => p.id === orgPlanId);
           if (current && current.pricePerMonth != null && current.pricePerMonth > 0) {
-            this.currentPlanId = current.id;
-            this.currentPlanName = current.name;
+            this.currentPlan = current;
           }
         }
         this.loading = false;
@@ -415,28 +453,18 @@ export class ChoosePlanComponent implements OnInit {
     });
   }
 
-  renewCurrentPlan() {
-    if (!this.currentPlanId) return;
-    const plan = this.paidPlans.find(p => p.id === this.currentPlanId) || ({ id: this.currentPlanId } as PricingPlan);
-    this.subscribe(plan);
-  }
-
-  subscribe(plan: PricingPlan) {
+  subscribe(plan: PricingPlan, billingPeriod: BillingPeriod = 'MONTHLY') {
+    if (!this.canPayOnline(plan)) {
+      this.openWireTransferModal(plan, billingPeriod);
+      return;
+    }
     this.checkoutLoading = true;
     this.error = null;
-    this.paymentService.createCheckout({ pricingPlanId: plan.id }).subscribe({
+    this.paymentService.createCheckout({ pricingPlanId: plan.id, billingPeriod }).subscribe({
       next: session => {
         this.checkoutLoading = false;
         if (session.manualInvoiceFallback) {
-          const sym = this.getPlanCurrencySymbol(plan);
-          const annualPart = plan.pricePerYear ? ` ou ${plan.pricePerYear} ${sym}/an` : '';
-          this.invoiceRequestMessage =
-            `Demande d'activation sur facture / virement bancaire :\n` +
-            `- Forfait souhaité : ${plan.name || '#' + plan.id} (${plan.pricePerMonth ?? ''} ${sym}/mois${annualPart})\n` +
-            `- Entreprise : ${this.orgName} (${this.orgCountry})\n` +
-            `- Périodicité souhaitée : annuelle / mensuelle\n` +
-            `- Référence bon de commande / TVA (facultatif) : `;
-          this.showInvoiceModal = true;
+          this.openWireTransferModal(plan, billingPeriod);
           return;
         }
         if (session.url) {
@@ -450,5 +478,25 @@ export class ChoosePlanComponent implements OnInit {
         this.error = err.error?.message || 'Erreur lors de la création du paiement. Veuillez réessayer.';
       }
     });
+  }
+
+  private openWireTransferModal(plan: PricingPlan, period: BillingPeriod) {
+    const sym = this.getPlanCurrencySymbol(plan);
+    const durationLabel = period === 'ANNUAL' ? '1 an' : '1 mois';
+    const price = period === 'ANNUAL' && plan.pricePerYear != null ? plan.pricePerYear : plan.pricePerMonth;
+    const priceStr = price != null ? `${price} ${sym}` : '';
+
+    this.selectedPlanId = plan.id;
+    this.selectedBillingPeriod = period;
+    this.selectedPlanSummary = `${plan.name} — ${durationLabel}${priceStr ? ' (' + priceStr + ')' : ''}`;
+    this.transferModalTitle = `Activation par virement — ${durationLabel}`;
+    this.transferSubmitLabel = `Demander l'activation pour ${durationLabel}`;
+    this.transferRequestMessage =
+      `Demande d'activation par virement bancaire :\n` +
+      `- Plan souhaité : ${plan.name || '#' + plan.id}\n` +
+      `- Durée : ${durationLabel} (${period})\n` +
+      (priceStr ? `- Montant : ${priceStr}\n` : '') +
+      `- Entreprise : ${this.orgName} (${this.orgCountry})`;
+    this.showTransferModal = true;
   }
 }

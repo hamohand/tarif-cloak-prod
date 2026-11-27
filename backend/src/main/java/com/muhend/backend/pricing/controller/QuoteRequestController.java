@@ -2,6 +2,7 @@ package com.muhend.backend.pricing.controller;
 
 import com.muhend.backend.codesearch.service.GuestDecodeQuotaService;
 import com.muhend.backend.email.service.EmailService;
+import com.muhend.backend.organization.dto.ActivatePlanRequest;
 import com.muhend.backend.organization.dto.OrganizationDto;
 import com.muhend.backend.organization.service.OrganizationService;
 import com.muhend.backend.pricing.dto.CreateQuoteRequestDto;
@@ -45,6 +46,7 @@ public class QuoteRequestController {
     private final OrganizationService organizationService;
     private final EmailService emailService;
     private final String adminEmail;
+    private final String activationNotificationEmail;
     private final int maxPublicQuotesPerIpPerDay;
     private final Map<String, AtomicInteger> publicIpCounters = new ConcurrentHashMap<>();
 
@@ -54,12 +56,25 @@ public class QuoteRequestController {
             OrganizationService organizationService,
             EmailService emailService,
             @Value("${EMAIL_ADMIN_HSCODE:}") String adminEmail,
+            @Value("${notifications.activation-email:notifications@enclume-numerique.com}") String activationNotificationEmail,
             @Value("${quote.public.max-per-ip-per-day:10}") int maxPublicQuotesPerIpPerDay) {
         this.quoteRequestService = quoteRequestService;
         this.organizationService = organizationService;
         this.emailService = emailService;
         this.adminEmail = adminEmail != null ? adminEmail.trim() : "";
+        this.activationNotificationEmail = (activationNotificationEmail != null && !activationNotificationEmail.isBlank())
+                ? activationNotificationEmail.trim()
+                : "notifications@enclume-numerique.com";
         this.maxPublicQuotesPerIpPerDay = Math.max(1, maxPublicQuotesPerIpPerDay);
+    }
+
+    public QuoteRequestController(
+            QuoteRequestService quoteRequestService,
+            OrganizationService organizationService,
+            EmailService emailService,
+            String adminEmail,
+            int maxPublicQuotesPerIpPerDay) {
+        this(quoteRequestService, organizationService, emailService, adminEmail, "notifications@enclume-numerique.com", maxPublicQuotesPerIpPerDay);
     }
 
     @PostMapping
@@ -102,16 +117,23 @@ public class QuoteRequestController {
             dtoToSave.setContactName(dto.getContactName());
             dtoToSave.setContactEmail(dto.getContactEmail());
             dtoToSave.setMessage(dto.getMessage());
+            dtoToSave.setPricingPlanId(dto.getPricingPlanId());
+            dtoToSave.setBillingPeriod(dto.getBillingPeriod());
 
             QuoteRequestDto created = quoteRequestService.createQuoteRequest(dtoToSave);
             if (emailService != null) {
-                emailService.sendNewQuoteRequestNotificationEmail(
-                        adminEmail,
-                        created.getContactName(),
-                        created.getContactEmail(),
-                        created.getOrganizationId(),
-                        created.getMessage()
-                );
+                if (created.getPricingPlanId() != null) {
+                    emailService.sendWireTransferActivationRequestEmail(activationNotificationEmail, created);
+                } else {
+                    String recipient = !adminEmail.isBlank() ? adminEmail : activationNotificationEmail;
+                    emailService.sendNewQuoteRequestNotificationEmail(
+                            recipient,
+                            created.getContactName(),
+                            created.getContactEmail(),
+                            created.getOrganizationId(),
+                            created.getMessage()
+                    );
+                }
             }
             return ResponseEntity.ok(created);
         } catch (Exception e) {
@@ -241,6 +263,32 @@ public class QuoteRequestController {
         }
     }
     
+    @PostMapping("/{id}/activate")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(
+        summary = "Activer le plan tarifaire d'une demande",
+        description = "Active en 1 clic le plan associé à la demande (1 mois ou 1 an, jour j à jour j-1). Réservé aux administrateurs.",
+        security = @SecurityRequirement(name = "bearerAuth")
+    )
+    public ResponseEntity<?> activateQuoteRequest(
+            @PathVariable Long id,
+            @RequestBody(required = false) ActivatePlanRequest request) {
+        try {
+            QuoteRequestDto activated = quoteRequestService.activateFromQuoteRequest(id, request);
+            return ResponseEntity.ok(activated);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(Map.of("error", "BAD_REQUEST", "message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(Map.of("error", "INVALID_STATE", "message", e.getMessage()));
+        } catch (Exception e) {
+            log.error("Erreur lors de l'activation du plan depuis la demande {}: {}", id, e.getMessage(), e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("error", "INTERNAL_ERROR", "message", "Erreur lors de l'activation du plan"));
+        }
+    }
+
     @GetMapping("/status/{status}")
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(

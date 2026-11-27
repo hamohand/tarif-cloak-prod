@@ -155,6 +155,24 @@ keycloak:
 admin:
   email: ${EMAIL_ADMIN_HSCODE:}
 
+notifications:
+  activation-email: ${ACTIVATION_NOTIFICATION_EMAIL:notifications@enclume-numerique.com}
+
+bank:
+  transfer:
+    dz:
+      account-holder: ${BANK_TRANSFER_DZ_ACCOUNT_HOLDER:}
+      bank-name: ${BANK_TRANSFER_DZ_BANK_NAME:}
+      rib: ${BANK_TRANSFER_DZ_RIB:}
+      ccp: ${BANK_TRANSFER_DZ_CCP:}
+      instructions: ${BANK_TRANSFER_DZ_INSTRUCTIONS:}
+    eu:
+      account-holder: ${BANK_TRANSFER_EU_ACCOUNT_HOLDER:}
+      bank-name: ${BANK_TRANSFER_EU_BANK_NAME:}
+      iban: ${BANK_TRANSFER_EU_IBAN:}
+      bic: ${BANK_TRANSFER_EU_BIC:}
+      instructions: ${BANK_TRANSFER_EU_INSTRUCTIONS:}
+
 # ===================================================
 # CONFIGURATION LOGGING
 # ===================================================

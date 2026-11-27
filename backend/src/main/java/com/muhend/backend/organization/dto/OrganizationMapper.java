@@ -88,6 +88,9 @@ public class OrganizationMapper {
         dto.setTrialPermanentlyExpired(organization.getTrialPermanentlyExpired());
         dto.setMonthlyPlanStartDate(organization.getMonthlyPlanStartDate());
         dto.setMonthlyPlanEndDate(organization.getMonthlyPlanEndDate());
+        dto.setBillingPeriod(organization.getBillingPeriod());
+        dto.setSubscriptionStartDate(organization.getSubscriptionStartDate());
+        dto.setSubscriptionEndDate(organization.getSubscriptionEndDate());
         dto.setPendingMonthlyPlanId(organization.getPendingMonthlyPlanId());
         dto.setPendingMonthlyPlanChangeDate(organization.getPendingMonthlyPlanChangeDate());
         dto.setLastPayPerRequestInvoiceDate(organization.getLastPayPerRequestInvoiceDate());

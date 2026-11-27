@@ -67,6 +67,16 @@ public class Organization {
     
     @Column(name = "monthly_plan_end_date", nullable = true)
     private LocalDate monthlyPlanEndDate; // Date de fin du cycle mensuel (inclus, réinitialisation le jour suivant)
+
+    @Column(name = "billing_period", nullable = true, length = 20)
+    @Enumerated(EnumType.STRING)
+    private BillingPeriod billingPeriod; // Périodicité de l'abonnement actif (MONTHLY ou ANNUAL)
+
+    @Column(name = "subscription_start_date", nullable = true)
+    private LocalDate subscriptionStartDate; // Date de début globale de l'abonnement payant (jour j)
+
+    @Column(name = "subscription_end_date", nullable = true)
+    private LocalDate subscriptionEndDate; // Date de fin globale de l'abonnement payant (inclus, sans reconduction auto)
     
     @Column(name = "pending_monthly_plan_id", nullable = true)
     private Long pendingMonthlyPlanId; // Plan mensuel en attente (prendra effet à la fin du cycle en cours)

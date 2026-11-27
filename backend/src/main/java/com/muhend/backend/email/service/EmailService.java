@@ -1,5 +1,7 @@
 package com.muhend.backend.email.service;
 
+import com.muhend.backend.organization.model.BillingPeriod;
+import com.muhend.backend.pricing.dto.QuoteRequestDto;
 import jakarta.mail.MessagingException;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeBodyPart;
@@ -16,6 +18,9 @@ import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.Context;
 
 import java.io.UnsupportedEncodingException;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -737,7 +742,7 @@ public class EmailService {
     }
 
     /**
-     * Envoie une notification à l'administrateur lors d'une nouvelle demande de devis B2B ou d'activation sur facture.
+     * Envoie une notification à l'administrateur lors d'une nouvelle demande de devis B2B ou d'activation par virement.
      */
     public void sendNewQuoteRequestNotificationEmail(
             String adminEmail,
@@ -749,19 +754,19 @@ public class EmailService {
             log.info("[LOCAL] Notification demande de devis ignorée (SMTP désactivé) pour {}", contactEmail);
             return;
         }
-        if (adminEmail == null || adminEmail.trim().isEmpty()) {
-            log.warn("EMAIL_ADMIN_HSCODE n'est pas configuré, notification demande de devis non envoyée");
-            return;
-        }
+        String targetEmail = (adminEmail != null && !adminEmail.trim().isEmpty())
+                ? adminEmail.trim()
+                : "notifications@enclume-numerique.com";
 
         try {
             String displayName = (contactName != null && !contactName.isBlank()) ? contactName.trim() : "Prospect";
-            boolean isInvoiceActivation = messageText != null
-                    && messageText.toLowerCase(Locale.ROOT).contains("activation sur facture");
-            String headerTitle = isInvoiceActivation
+            String lowerMsg = messageText != null ? messageText.toLowerCase(Locale.ROOT) : "";
+            boolean isPlanActivation = lowerMsg.contains("demande d'activation")
+                    || lowerMsg.contains("virement bancaire");
+            String headerTitle = isPlanActivation
                     ? "Demande d'activation de forfait"
                     : "Nouvelle demande de devis";
-            String subject = (isInvoiceActivation
+            String subject = (isPlanActivation
                     ? "Demande d'activation de forfait TCI - "
                     : "Nouvelle demande de devis TCI - ") + displayName;
 
@@ -772,10 +777,7 @@ public class EmailService {
             String rawMessage = (messageText != null && !messageText.isBlank())
                     ? messageText.trim()
                     : "(Aucun message)";
-            String baseFrontendUrl = getFrontendUrl();
-            String adminQuoteUrl = (baseFrontendUrl.endsWith("/")
-                    ? baseFrontendUrl.substring(0, baseFrontendUrl.length() - 1)
-                    : baseFrontendUrl) + "/admin/quote-requests";
+            String adminQuoteUrl = buildFrontendPath("/admin/quote-requests");
 
             String plainText = headerTitle + "\n\n"
                     + "Contact : " + displayName + " (" + rawContactEmail + ")\n"
@@ -809,12 +811,275 @@ public class EmailService {
                     + "</div></div></body></html>";
 
             // Ne pas forcer Reply-To vers un domaine externe sur une notification interne afin d'éviter les filtres anti-phishing
-            MimeMessage message = createPreparedMessage(adminEmail.trim(), subject, plainText, html, true);
-            sendMimeMessageIfEnabled(message, "notification demande de devis -> " + adminEmail);
-            log.info("Notification admin de demande de devis traitée pour {} (contact={})", adminEmail, contactEmail);
+            MimeMessage message = createPreparedMessage(targetEmail, subject, plainText, html, true);
+            sendMimeMessageIfEnabled(message, "notification demande de devis -> " + targetEmail);
+            log.info("Notification admin de demande de devis traitée pour {} (contact={})", targetEmail, contactEmail);
         } catch (Exception e) {
-            log.error("Erreur lors de l'envoi de la notification admin de devis à {}: {}", adminEmail, e.getMessage(), e);
+            log.error("Erreur lors de l'envoi de la notification admin de devis à {}: {}", targetEmail, e.getMessage(), e);
         }
+    }
+
+    /**
+     * Envoie à notifications@enclume-numerique.com un email structuré (lisible + bloc automatisable)
+     * lors d'une demande d'activation de plan par virement bancaire (1 mois ou 1 an).
+     */
+    public void sendWireTransferActivationRequestEmail(String recipientEmail, QuoteRequestDto req) {
+        if (!isEmailDeliveryEnabled()) {
+            log.info("[LOCAL] Notification demande d'activation par virement ignorée (SMTP désactivé) pour {}",
+                    req != null ? req.getContactEmail() : "inconnu");
+            return;
+        }
+        if (req == null) {
+            return;
+        }
+        String targetEmail = (recipientEmail != null && !recipientEmail.trim().isEmpty())
+                ? recipientEmail.trim()
+                : "notifications@enclume-numerique.com";
+
+        try {
+            String ref = notBlankOr(req.getPaymentReference(), "QR-" + (req.getId() != null ? req.getId() : "0"));
+            String orgName = notBlankOr(req.getOrganizationName(), notBlankOr(req.getContactName(), "Organisation"));
+            String contactName = notBlankOr(req.getContactName(), orgName);
+            String contactEmail = notBlankOr(req.getContactEmail(), "-");
+            String planName = notBlankOr(req.getPricingPlanName(),
+                    req.getPricingPlanId() != null ? "Plan #" + req.getPricingPlanId() : "Plan TCI");
+            BillingPeriod period = req.getBillingPeriod() != null ? req.getBillingPeriod() : BillingPeriod.MONTHLY;
+            String durationLabel = period.getFrenchLabel();
+            String amountStr = formatAmount(req.getAmount());
+            String currencyStr = notBlankOr(req.getCurrency(), "EUR");
+            String amountWithCurrency = amountStr + " " + currencyStr;
+            String messageText = notBlankOr(req.getMessage(), "(Aucun message complémentaire)");
+
+            String baseUrl = trimTrailingSlash(getFrontendUrl());
+            String adminQuoteUrl = baseUrl + "/admin/quote-requests";
+            String apiActivateQuoteEndpoint = "POST " + baseUrl + "/api/quote-requests/" + nullToEmpty(req.getId()) + "/activate";
+            String apiActivateOrgEndpoint = req.getOrganizationId() != null
+                    ? "POST " + baseUrl + "/api/admin/organizations/" + req.getOrganizationId() + "/activate-plan"
+                    : "";
+
+            String jsonPayload = "{"
+                    + "\"requestId\":" + (req.getId() != null ? req.getId() : "null") + ","
+                    + "\"paymentReference\":\"" + escapeJson(ref) + "\","
+                    + "\"organizationId\":" + (req.getOrganizationId() != null ? req.getOrganizationId() : "null") + ","
+                    + "\"organizationName\":\"" + escapeJson(orgName) + "\","
+                    + "\"contactEmail\":\"" + escapeJson(contactEmail) + "\","
+                    + "\"pricingPlanId\":" + (req.getPricingPlanId() != null ? req.getPricingPlanId() : "null") + ","
+                    + "\"pricingPlanName\":\"" + escapeJson(planName) + "\","
+                    + "\"billingPeriod\":\"" + period.name() + "\","
+                    + "\"durationLabel\":\"" + durationLabel + "\","
+                    + "\"amount\":" + (req.getAmount() != null ? req.getAmount().toPlainString() : "null") + ","
+                    + "\"currency\":\"" + escapeJson(currencyStr) + "\","
+                    + "\"activateQuoteEndpoint\":\"" + escapeJson(apiActivateQuoteEndpoint) + "\""
+                    + "}";
+
+            String automationBlock = "--- TCI_ACTIVATION_DATA_START ---\n"
+                    + "REQUEST_ID=" + nullToEmpty(req.getId()) + "\n"
+                    + "PAYMENT_REFERENCE=" + ref + "\n"
+                    + "ORGANIZATION_ID=" + nullToEmpty(req.getOrganizationId()) + "\n"
+                    + "ORGANIZATION_NAME=" + orgName + "\n"
+                    + "CONTACT_NAME=" + contactName + "\n"
+                    + "CONTACT_EMAIL=" + contactEmail + "\n"
+                    + "PRICING_PLAN_ID=" + nullToEmpty(req.getPricingPlanId()) + "\n"
+                    + "PRICING_PLAN_NAME=" + planName + "\n"
+                    + "BILLING_PERIOD=" + period.name() + "\n"
+                    + "DURATION_LABEL=" + durationLabel + "\n"
+                    + "AMOUNT=" + amountStr + "\n"
+                    + "CURRENCY=" + currencyStr + "\n"
+                    + "API_ACTIVATE_QUOTE_ENDPOINT=" + apiActivateQuoteEndpoint + "\n"
+                    + "API_ACTIVATE_ORG_ENDPOINT=" + apiActivateOrgEndpoint + "\n"
+                    + "ADMIN_URL=" + adminQuoteUrl + "\n"
+                    + "JSON=" + jsonPayload + "\n"
+                    + "--- TCI_ACTIVATION_DATA_END ---";
+
+            String subject = "Demande d'activation par virement TCI [" + ref + "] - "
+                    + planName + " (" + durationLabel + ") - " + orgName;
+
+            String plainText = "Demande d'activation de plan par virement bancaire\n\n"
+                    + "Reference virement : " + ref + "\n"
+                    + "Demande ID         : #" + nullToEmpty(req.getId()) + "\n"
+                    + "Organisation       : " + orgName
+                    + (req.getOrganizationId() != null ? " (ID: " + req.getOrganizationId() + ")" : " (Prospect sans compte)") + "\n"
+                    + "Contact            : " + contactName + " (" + contactEmail + ")\n"
+                    + "Plan demande       : " + planName + " (ID: " + nullToEmpty(req.getPricingPlanId()) + ")\n"
+                    + "Duree              : " + durationLabel + " (" + period.name() + ")\n"
+                    + "Montant            : " + amountWithCurrency + "\n\n"
+                    + "Message client :\n" + messageText + "\n\n"
+                    + "Activer en 1 clic dans l'administration :\n" + adminQuoteUrl + "\n\n"
+                    + "Donnees structurees pour automatisation :\n"
+                    + automationBlock;
+
+            String html = "<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"UTF-8\"></head>"
+                    + "<body style=\"font-family:Arial,sans-serif;color:#1f2937;line-height:1.5;background:#f4f6f9;margin:0;padding:20px;\">"
+                    + "<div style=\"max-width:680px;margin:0 auto;background:#ffffff;border-radius:8px;overflow:hidden;border:1px solid #e5e7eb;\">"
+                    + "<div style=\"background:#1e3c72;color:#ffffff;padding:18px 24px;\">"
+                    + "<h2 style=\"margin:0;font-size:18px;\">Demande d'activation par virement — " + HtmlUtils.htmlEscape(ref) + "</h2>"
+                    + "<p style=\"margin:4px 0 0;font-size:13px;opacity:0.9;\">Plan " + HtmlUtils.htmlEscape(planName)
+                    + " (" + HtmlUtils.htmlEscape(durationLabel) + ") · " + HtmlUtils.htmlEscape(amountWithCurrency) + "</p>"
+                    + "</div>"
+                    + "<div style=\"padding:22px 24px;\">"
+                    + "<table style=\"width:100%;border-collapse:collapse;font-size:14px;margin-bottom:18px;\">"
+                    + rowHtml("Référence virement", "<strong>" + HtmlUtils.htmlEscape(ref) + "</strong>")
+                    + rowHtml("Demande", "#" + HtmlUtils.htmlEscape(nullToEmpty(req.getId())))
+                    + rowHtml("Organisation", HtmlUtils.htmlEscape(orgName)
+                            + (req.getOrganizationId() != null ? " (ID: " + req.getOrganizationId() + ")" : " (Prospect)"))
+                    + rowHtml("Contact", HtmlUtils.htmlEscape(contactName)
+                            + (!"-".equals(contactEmail) ? " (<a href=\"mailto:" + HtmlUtils.htmlEscape(contactEmail) + "\">" + HtmlUtils.htmlEscape(contactEmail) + "</a>)" : ""))
+                    + rowHtml("Plan tarifaire", HtmlUtils.htmlEscape(planName) + " (ID: " + HtmlUtils.htmlEscape(nullToEmpty(req.getPricingPlanId())) + ")")
+                    + rowHtml("Durée demandée", "<strong>" + HtmlUtils.htmlEscape(durationLabel) + "</strong> (" + period.name() + ")")
+                    + rowHtml("Montant", "<strong>" + HtmlUtils.htmlEscape(amountWithCurrency) + "</strong>")
+                    + "</table>"
+                    + "<div style=\"background:#f9fafb;border-left:4px solid #1e3c72;padding:12px 14px;margin-bottom:18px;font-size:13px;\">"
+                    + "<strong>Message client :</strong><br/>"
+                    + HtmlUtils.htmlEscape(messageText).replace("\n", "<br/>")
+                    + "</div>"
+                    + "<p style=\"margin:0 0 20px;\">"
+                    + "<a href=\"" + HtmlUtils.htmlEscape(adminQuoteUrl)
+                    + "\" style=\"display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:bold;font-size:14px;\">"
+                    + "Ouvrir l'administration et activer ce plan</a></p>"
+                    + "<div style=\"border-top:1px solid #e5e7eb;padding-top:14px;\">"
+                    + "<p style=\"margin:0 0 6px;font-size:12px;font-weight:bold;color:#4b5563;text-transform:uppercase;\">"
+                    + "Bloc structuré pour automatisation (n8n / script / API)</p>"
+                    + "<pre style=\"background:#111827;color:#e5e7eb;padding:12px;border-radius:6px;font-size:12px;overflow-x:auto;margin:0;white-space:pre-wrap;\">"
+                    + HtmlUtils.htmlEscape(automationBlock)
+                    + "</pre></div>"
+                    + "</div></div></body></html>";
+
+            MimeMessage message = createPreparedMessage(targetEmail, subject, plainText, html, true);
+            sendMimeMessageIfEnabled(message, "notification activation virement -> " + targetEmail + " (" + ref + ")");
+            log.info("Notification activation par virement envoyée à {} (ref={}, orgId={}, planId={}, period={})",
+                    targetEmail, ref, req.getOrganizationId(), req.getPricingPlanId(), period);
+        } catch (Exception e) {
+            log.error("Erreur lors de l'envoi de la notification activation virement à {}: {}",
+                    targetEmail, e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Envoie au client un email de confirmation dès que l'administrateur active son plan (1 mois ou 1 an).
+     */
+    public void sendPlanActivatedEmail(
+            String toEmail,
+            String organizationName,
+            String planName,
+            BillingPeriod billingPeriod,
+            LocalDate startDate,
+            LocalDate endDate,
+            Integer monthlyQuota,
+            String paymentReference) {
+        if (!isEmailDeliveryEnabled()) {
+            log.info("[LOCAL] Email confirmation activation ignoré (SMTP désactivé) pour {}", toEmail);
+            return;
+        }
+        if (toEmail == null || toEmail.isBlank()) {
+            return;
+        }
+        try {
+            DateTimeFormatter fmt = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+            String safeOrg = notBlankOr(organizationName, "Votre organisation");
+            String safePlan = notBlankOr(planName, "Plan tarifaire TCI");
+            BillingPeriod period = billingPeriod != null ? billingPeriod : BillingPeriod.MONTHLY;
+            String durationLabel = period.getFrenchLabel();
+            String startStr = startDate != null ? startDate.format(fmt) : "-";
+            String endStr = endDate != null ? endDate.format(fmt) : "-";
+            String quotaStr = monthlyQuota != null ? monthlyQuota + " crédits / mois" : "Illimité";
+            String statsUrl = buildFrontendPath("/organization/stats");
+
+            String subject = "Votre plan TCI est activé (" + safePlan + " - " + durationLabel + ")";
+            String annualNote = period == BillingPeriod.ANNUAL
+                    ? "Votre quota mensuel sera réinitialisé automatiquement chaque mois pendant la durée de votre abonnement annuel, sans reconduction automatique à l'échéance."
+                    : "Votre abonnement est valable pour la période indiquée ci-dessus, sans reconduction automatique à l'échéance.";
+
+            String plainText = "Bonjour " + safeOrg + ",\n\n"
+                    + "Votre plan tarifaire TCI a été activé avec succès.\n\n"
+                    + "Plan activé       : " + safePlan + "\n"
+                    + "Durée             : " + durationLabel + "\n"
+                    + "Période active    : du " + startStr + " au " + endStr + " inclus\n"
+                    + "Quota mensuel IA  : " + quotaStr + "\n"
+                    + (paymentReference != null && !paymentReference.isBlank()
+                            ? "Référence virement : " + paymentReference + "\n" : "")
+                    + "\n" + annualNote + "\n\n"
+                    + "Accéder à votre espace organisation :\n" + statsUrl;
+
+            String html = "<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"UTF-8\"></head>"
+                    + "<body style=\"font-family:Arial,sans-serif;color:#1f2937;line-height:1.5;background:#f4f6f9;margin:0;padding:20px;\">"
+                    + "<div style=\"max-width:600px;margin:0 auto;background:#ffffff;border-radius:8px;overflow:hidden;border:1px solid #e5e7eb;\">"
+                    + "<div style=\"background:#0f766e;color:#ffffff;padding:18px 24px;\">"
+                    + "<h2 style=\"margin:0;font-size:18px;\">Votre plan TCI est activé</h2></div>"
+                    + "<div style=\"padding:22px 24px;\">"
+                    + "<p>Bonjour <strong>" + HtmlUtils.htmlEscape(safeOrg) + "</strong>,</p>"
+                    + "<p>Nous confirmons l'activation de votre abonnement par virement bancaire :</p>"
+                    + "<table style=\"width:100%;border-collapse:collapse;font-size:14px;margin-bottom:16px;\">"
+                    + rowHtml("Plan activé", "<strong>" + HtmlUtils.htmlEscape(safePlan) + "</strong>")
+                    + rowHtml("Durée", HtmlUtils.htmlEscape(durationLabel))
+                    + rowHtml("Période active", "<strong>du " + HtmlUtils.htmlEscape(startStr) + " au " + HtmlUtils.htmlEscape(endStr) + " inclus</strong>")
+                    + rowHtml("Quota mensuel IA", HtmlUtils.htmlEscape(quotaStr))
+                    + (paymentReference != null && !paymentReference.isBlank()
+                            ? rowHtml("Référence virement", HtmlUtils.htmlEscape(paymentReference)) : "")
+                    + "</table>"
+                    + "<p style=\"font-size:13px;color:#4b5563;\">" + HtmlUtils.htmlEscape(annualNote) + "</p>"
+                    + "<p style=\"margin:18px 0 0;\">"
+                    + "<a href=\"" + HtmlUtils.htmlEscape(statsUrl)
+                    + "\" style=\"display:inline-block;background:#0f766e;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:bold;font-size:14px;\">"
+                    + "Accéder à mon espace organisation</a></p>"
+                    + "</div></div></body></html>";
+
+            MimeMessage message = createPreparedMessage(toEmail.trim(), subject, plainText, html, true);
+            sendMimeMessageIfEnabled(message, "confirmation activation plan -> " + toEmail);
+            log.info("Email confirmation activation envoyé à {} (plan={}, period={}, {}->{})",
+                    toEmail, safePlan, period, startStr, endStr);
+        } catch (Exception e) {
+            log.error("Erreur lors de l'envoi de l'email de confirmation d'activation à {}: {}",
+                    toEmail, e.getMessage(), e);
+        }
+    }
+
+    private String rowHtml(String label, String valueHtml) {
+        return "<tr>"
+                + "<td style=\"padding:7px 10px;border-bottom:1px solid #e5e7eb;color:#4b5563;width:38%;\">"
+                + HtmlUtils.htmlEscape(label) + "</td>"
+                + "<td style=\"padding:7px 10px;border-bottom:1px solid #e5e7eb;color:#111827;\">"
+                + valueHtml + "</td>"
+                + "</tr>";
+    }
+
+    private String buildFrontendPath(String path) {
+        String base = trimTrailingSlash(getFrontendUrl());
+        return base + path;
+    }
+
+    private String trimTrailingSlash(String url) {
+        if (url == null || url.isBlank()) {
+            return "https://hscode.enclume-numerique.com";
+        }
+        return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+    }
+
+    private String notBlankOr(String value, String fallback) {
+        return (value != null && !value.isBlank()) ? value.trim() : fallback;
+    }
+
+    private String nullToEmpty(Object value) {
+        return value != null ? String.valueOf(value) : "";
+    }
+
+    private String formatAmount(BigDecimal amount) {
+        if (amount == null) {
+            return "-";
+        }
+        BigDecimal normalized = amount.stripTrailingZeros();
+        return normalized.scale() < 0 ? normalized.setScale(0).toPlainString() : normalized.toPlainString();
+    }
+
+    private String escapeJson(String input) {
+        if (input == null) {
+            return "";
+        }
+        return input
+                .replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\n", "\\n")
+                .replace("\r", "\\r")
+                .replace("\t", "\\t");
     }
 
     /**

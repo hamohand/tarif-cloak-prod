@@ -70,14 +70,14 @@ const EU_AND_INTL_COUNTRIES: CountryOption[] = [
                       [class.active]="currentMarket === 'DZ'"
                       (click)="selectMarket('DZ')">
                 <span class="market-title">🇩🇿 Algérie — Dinars (DA)</span>
-                <span class="market-sub">{{ providersStatus.chargilyConfigured ? 'CIB / Edahabia ou virement sur facture' : 'Virement sur facture (DA)' }}</span>
+                <span class="market-sub">{{ providersStatus.chargilyConfigured ? 'CIB / Edahabia ou virement bancaire' : 'Virement bancaire (DA)' }}</span>
               </button>
               <button type="button"
                       class="market-btn"
                       [class.active]="currentMarket === 'DEFAULT'"
                       (click)="selectMarket('DEFAULT')">
                 <span class="market-title">🇪🇺 Europe &amp; International — Euros (€)</span>
-                <span class="market-sub">{{ providersStatus.stripeConfigured ? 'Carte bancaire ou prélèvement SEPA' : 'Règlement par virement sur facture (€ HT)' }}</span>
+                <span class="market-sub">{{ providersStatus.stripeConfigured ? 'Carte bancaire ou prélèvement SEPA' : 'Virement bancaire (€ HT)' }}</span>
               </button>
             </div>
             <small class="form-hint">Toutes les nomenclatures (DZ ↔ UE) sont incluses quel que soit votre pays de facturation.</small>
@@ -245,8 +245,10 @@ const EU_AND_INTL_COUNTRIES: CountryOption[] = [
               <div class="pricing-info-bar">
                 @if (selectedPlan) {
                   <strong>Plan sélectionné : {{ selectedPlan.name }}</strong>
-                  @if (selectedPlan.pricePerMonth && selectedPlan.pricePerMonth > 0) {
-                    — {{ selectedPlan.pricePerMonth | number:'1.0-2' }} {{ formatPlanCurrency(selectedPlan) }}/mois (décodage &amp; comparaison illimités inclus)
+                  @if (preselectedPeriod === 'ANNUAL' && selectedPlan.pricePerYear && selectedPlan.pricePerYear > 0) {
+                    — 1 an · {{ selectedPlan.pricePerYear | number:'1.0-2' }} {{ formatPlanCurrency(selectedPlan) }}/an (décodage &amp; comparaison illimités inclus)
+                  } @else if (selectedPlan.pricePerMonth && selectedPlan.pricePerMonth > 0) {
+                    — {{ preselectedPeriod === 'MONTHLY' ? '1 mois · ' : '' }}{{ selectedPlan.pricePerMonth | number:'1.0-2' }} {{ formatPlanCurrency(selectedPlan) }}/mois (décodage &amp; comparaison illimités inclus)
                   } @else {
                     — Décodage &amp; Comparaison illimités + {{ selectedPlan.monthlyQuota | number }} crédits offerts
                   }
@@ -760,6 +762,7 @@ export class RegisterComponent implements OnInit {
   readonly euCountries = EU_AND_INTL_COUNTRIES;
   private passwordFieldFirstFocus = false;
   private preselectedPlanId: number | null = null;
+  preselectedPeriod: 'MONTHLY' | 'ANNUAL' | null = null;
 
   get selectedPlan(): PricingPlan | undefined {
     const id = this.registerForm.get('pricingPlanId')?.value;
@@ -797,6 +800,10 @@ export class RegisterComponent implements OnInit {
         if (!Number.isNaN(parsed) && parsed > 0) {
           this.preselectedPlanId = parsed;
         }
+      }
+      const qPeriod = (params['period'] || '').toString().toUpperCase();
+      if (qPeriod === 'ANNUAL' || qPeriod === 'MONTHLY') {
+        this.preselectedPeriod = qPeriod as 'MONTHLY' | 'ANNUAL';
       }
       this.applyMarketSelection(this.currentMarket, true);
     });
