@@ -67,8 +67,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/market-profiles/**").permitAll()
                 // Décodage tarifaire SQL gratuit (public avec limitation de débit par IP)
                 .requestMatchers(HttpMethod.GET, "/decode/**", "/decode-p10/**").permitAll()
-                // Statut des passerelles de paiement (public)
-                .requestMatchers(HttpMethod.GET, "/payments/providers-status").permitAll()
+                // Statut des passerelles de paiement et coordonnées virement (public)
+                .requestMatchers(HttpMethod.GET, "/payments/providers-status", "/payments/wire-transfer-info").permitAll()
                 // Demandes de devis B2B (ouvert aux prospects sans compte et aux organisations connectées)
                 .requestMatchers(HttpMethod.POST, "/quote-requests").permitAll()
                 // Endpoint de recherche accessible aux utilisateurs avec le rôle USER ou ADMIN

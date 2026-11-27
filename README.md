@@ -159,6 +159,12 @@ CHARGILY_WEBHOOK_SECRET
 SMTP_PASSWORD
 ```
 
+Activation par virement bancaire (en attente de Chargily / Stripe) :
+
+- `ACTIVATION_NOTIFICATION_EMAIL` (défaut `notifications@enclume-numerique.com`) : adresse destinataire des demandes structurées d'activation (1 mois / 1 an) avec bloc automatisable (`KEY=VALUE` + JSON + endpoints API).
+- Coordonnées bancaires optionnelles à afficher au client après soumission (`BANK_TRANSFER_DZ_ACCOUNT_HOLDER`, `BANK_TRANSFER_DZ_BANK_NAME`, `BANK_TRANSFER_DZ_RIB`, `BANK_TRANSFER_DZ_CCP`, `BANK_TRANSFER_DZ_INSTRUCTIONS` et `BANK_TRANSFER_EU_ACCOUNT_HOLDER`, `BANK_TRANSFER_EU_BANK_NAME`, `BANK_TRANSFER_EU_IBAN`, `BANK_TRANSFER_EU_BIC`, `BANK_TRANSFER_EU_INSTRUCTIONS`).
+- Validation admin en 1 clic sur `/admin/quote-requests` ou par API (`POST /api/quote-requests/{id}/activate`, `POST /api/admin/organizations/{id}/activate-plan`).
+
 ---
 
 ## Commandes utiles

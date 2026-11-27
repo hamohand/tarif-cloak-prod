@@ -1,5 +1,6 @@
 package com.muhend.backend.organization.dto;
 
+import com.muhend.backend.organization.model.BillingPeriod;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -32,6 +33,9 @@ public class OrganizationDto {
     private Boolean trialPermanentlyExpired; // true si l'essai est définitivement terminé (ne peut plus être réactivé)
     private LocalDate monthlyPlanStartDate; // Date de début du cycle mensuel actuel
     private LocalDate monthlyPlanEndDate; // Date de fin du cycle mensuel (inclus)
+    private BillingPeriod billingPeriod; // Périodicité de l'abonnement actif (MONTHLY ou ANNUAL)
+    private LocalDate subscriptionStartDate; // Date de début globale de l'abonnement payant
+    private LocalDate subscriptionEndDate; // Date de fin globale de l'abonnement payant (inclus)
     private Long pendingMonthlyPlanId; // Plan mensuel en attente (prendra effet à la fin du cycle)
     private LocalDate pendingMonthlyPlanChangeDate; // Date à laquelle le changement prendra effet
     private LocalDate lastPayPerRequestInvoiceDate; // Date de la dernière facture pay-per-request

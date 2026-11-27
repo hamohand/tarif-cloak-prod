@@ -6,9 +6,10 @@ import { environment } from '../../../environments/environment';
 import { QuoteRequestFormComponent } from './quote-request-form.component';
 import { AuthService } from '../../core/services/auth.service';
 import { CurrencyService, MarketCode } from '../../core/services/currency.service';
-import { OrganizationAccountService } from '../../core/services/organization-account.service';
+import { OrganizationAccountService, OrganizationInfo } from '../../core/services/organization-account.service';
 import { AccountContextService } from '../../core/services/account-context.service';
 import { PaymentService, PaymentProvidersStatus } from '../../core/services/payment.service';
+import { BillingPeriod } from '../../core/services/quote-request.service';
 import { catchError, distinctUntilChanged, switchMap, takeUntil } from 'rxjs/operators';
 import { Subject, of } from 'rxjs';
 
@@ -36,14 +37,14 @@ import { Subject, of } from 'rxjs';
                 [class.active]="selectedMarket === 'DZ'"
                 (click)="selectMarket('DZ')">
           <span class="market-title">🇩🇿 Algérie · Dinar (DA)</span>
-          <span class="market-sub">{{ providersStatus.chargilyConfigured ? 'Paiement CIB / Edahabia & virement sur facture' : 'Règlement par virement bancaire sur facture (DA)' }}</span>
+          <span class="market-sub">{{ providersStatus.chargilyConfigured ? 'Paiement CIB / Edahabia & virement bancaire' : 'Activation par virement bancaire (DA)' }}</span>
         </button>
         <button type="button"
                 class="market-btn"
                 [class.active]="selectedMarket === 'DEFAULT'"
                 (click)="selectMarket('DEFAULT')">
           <span class="market-title">🇪🇺 Europe &amp; International · Euro (€ HT)</span>
-          <span class="market-sub">{{ providersStatus.stripeConfigured ? 'Carte bancaire, SEPA & virement sur facture' : 'Règlement par virement bancaire sur facture (€ HT)' }}</span>
+          <span class="market-sub">{{ providersStatus.stripeConfigured ? 'Carte bancaire, SEPA & virement bancaire' : 'Activation par virement bancaire (€ HT)' }}</span>
         </button>
       </div>
 
@@ -126,9 +127,26 @@ import { Subject, of } from 'rxjs';
                   </ul>
                 </div>
               }
-              <a [routerLink]="['/auth/register']" [queryParams]="{ planId: plan.id, market: selectedMarket }" class="btn btn-primary">
-                Choisir ce plan
-              </a>
+              @if (isPaidPlan(plan) && !canPayOnline(plan)) {
+                <div class="plan-actions">
+                  <button type="button" class="btn btn-primary" (click)="requestWireActivation(plan, 'MONTHLY')">
+                    Demander l'activation pour 1 mois
+                  </button>
+                  @if (plan.pricePerYear != null && plan.pricePerYear > 0) {
+                    <button type="button" class="btn btn-secondary" (click)="requestWireActivation(plan, 'ANNUAL')">
+                      Demander l'activation pour 1 an
+                    </button>
+                  }
+                </div>
+              } @else if (isAuthenticated && isOrganizationAccount) {
+                <a routerLink="/choose-plan" class="btn btn-primary">
+                  Choisir ce plan
+                </a>
+              } @else {
+                <a [routerLink]="['/auth/register']" [queryParams]="{ planId: plan.id, market: selectedMarket }" class="btn btn-primary">
+                  Choisir ce plan
+                </a>
+              }
             </div>
           }
         </div>
@@ -162,9 +180,9 @@ import { Subject, of } from 'rxjs';
       <div class="pricing-footer">
         <p>
           @if (selectedMarket === 'DZ') {
-            Facturation en Dinars Algériens (DA) · {{ providersStatus.chargilyConfigured ? 'Règlement par carte CIB / Edahabia (Chargily) ou par virement bancaire annuel sur facture.' : 'Règlement par virement bancaire sur facture.' }}
+            Tarifs en Dinars Algériens (DA) · {{ providersStatus.chargilyConfigured ? 'Règlement par carte CIB / Edahabia (Chargily) ou par virement bancaire.' : 'Activation par virement bancaire (période de jour j à jour j-1).' }}
           } @else {
-            Tarifs en Euros HT (€) · {{ providersStatus.stripeConfigured ? 'Règlement sécurisé par carte bancaire ou prélèvement SEPA (Stripe), ou sur facture annuelle pour les grands comptes.' : 'Règlement sur facture par virement bancaire (SEPA / SWIFT) après validation de votre demande.' }}
+            Tarifs en Euros HT (€) · {{ providersStatus.stripeConfigured ? 'Règlement sécurisé par carte bancaire ou prélèvement SEPA (Stripe), ou par virement bancaire.' : 'Activation par virement bancaire (SEPA / SWIFT, période de jour j à jour j-1).' }}
           }
         </p>
         <div class="footer-actions">
@@ -180,7 +198,13 @@ import { Subject, of } from 'rxjs';
       [showForm]="showQuoteForm"
       [modalTitle]="quoteModalTitle"
       [submitLabel]="quoteSubmitLabel"
+      [defaultContactName]="quoteDefaultContactName"
+      [defaultContactEmail]="quoteDefaultContactEmail"
       [defaultMessage]="quoteDefaultMessage"
+      [pricingPlanId]="quotePlanId"
+      [billingPeriod]="quoteBillingPeriod"
+      [planSummary]="quotePlanSummary"
+      [marketCode]="selectedMarket"
       (formClosed)="closeQuoteForm()"
       (quoteSubmitted)="onQuoteSubmitted()">
     </app-quote-request-form>
@@ -338,6 +362,13 @@ import { Subject, of } from 'rxjs';
       font-size: 0.85rem;
       font-weight: 600;
       color: var(--neu-accent-light);
+    }
+
+    .plan-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+      margin-top: auto;
     }
 
     .pricing-plans-grid {
@@ -684,7 +715,14 @@ export class PricingPlansComponent implements OnInit, OnDestroy {
   quoteModalTitle = 'Demander un devis personnalisé';
   quoteSubmitLabel = 'Envoyer la demande';
   quoteDefaultMessage = '';
+  quoteDefaultContactName = '';
+  quoteDefaultContactEmail = '';
+  quotePlanId: number | null = null;
+  quoteBillingPeriod: BillingPeriod | null = null;
+  quotePlanSummary = '';
   isAuthenticated = false;
+  isOrganizationAccount = false;
+  currentOrg: OrganizationInfo | null = null;
 
   ngOnInit() {
     this.paymentService.getProvidersStatus().pipe(takeUntil(this.destroy$)).subscribe(status => {
@@ -695,18 +733,23 @@ export class PricingPlansComponent implements OnInit, OnDestroy {
       switchMap((isAuth: boolean) => {
         this.isAuthenticated = isAuth;
         if (!isAuth) {
+          this.isOrganizationAccount = false;
+          this.currentOrg = null;
           return of(null);
         }
         return this.accountContextService.isOrganizationAccount$.pipe(
           distinctUntilChanged(),
-          switchMap(isOrg => isOrg
-            ? this.organizationAccountService.getMyOrganization().pipe(catchError(() => of(null)))
-            : of(null)
-          )
+          switchMap(isOrg => {
+            this.isOrganizationAccount = isOrg;
+            return isOrg
+              ? this.organizationAccountService.getMyOrganization().pipe(catchError(() => of(null)))
+              : of(null);
+          })
         );
       }),
       takeUntil(this.destroy$)
     ).subscribe((org) => {
+      this.currentOrg = org;
       if (org?.trialPermanentlyExpired) {
         this.router.navigate(['/organization/stats']);
         return;
@@ -775,7 +818,53 @@ export class PricingPlansComponent implements OnInit, OnDestroy {
     return trimmed.split(separator).map(f => f.trim()).filter(f => f.length > 0);
   }
 
+  isPaidPlan(plan: PricingPlan): boolean {
+    return (plan.pricePerMonth != null && plan.pricePerMonth > 0)
+      || (plan.pricePerRequest != null && plan.pricePerRequest > 0);
+  }
+
+  canPayOnline(plan: PricingPlan): boolean {
+    const isDz = (plan.currency || '').toUpperCase() === 'DZD'
+      || (plan.marketVersion || '').toUpperCase() === 'DZ'
+      || this.selectedMarket === 'DZ';
+    return isDz ? this.providersStatus.chargilyConfigured : this.providersStatus.stripeConfigured;
+  }
+
+  requestWireActivation(plan: PricingPlan, period: BillingPeriod) {
+    if (!this.isAuthenticated || !this.isOrganizationAccount) {
+      this.router.navigate(['/auth/register'], {
+        queryParams: { planId: plan.id, period, market: this.selectedMarket }
+      });
+      return;
+    }
+
+    const sym = this.getCurrencySymbol(plan.currency);
+    const durationLabel = period === 'ANNUAL' ? '1 an' : '1 mois';
+    const price = period === 'ANNUAL' && plan.pricePerYear != null ? plan.pricePerYear : plan.pricePerMonth;
+    const priceStr = price != null ? `${price} ${sym}` : '';
+
+    this.quotePlanId = plan.id;
+    this.quoteBillingPeriod = period;
+    this.quotePlanSummary = `${plan.name} — ${durationLabel}${priceStr ? ' (' + priceStr + ')' : ''}`;
+    this.quoteModalTitle = `Activation par virement — ${durationLabel}`;
+    this.quoteSubmitLabel = `Demander l'activation pour ${durationLabel}`;
+    this.quoteDefaultContactName = this.currentOrg?.name || '';
+    this.quoteDefaultContactEmail = this.currentOrg?.email || '';
+    this.quoteDefaultMessage =
+      `Demande d'activation par virement bancaire :\n` +
+      `- Plan souhaité : ${plan.name}\n` +
+      `- Durée : ${durationLabel} (${period})\n` +
+      (priceStr ? `- Montant : ${priceStr}\n` : '') +
+      `- Entreprise : ${this.currentOrg?.name || ''} (${this.currentOrg?.country || ''})`;
+    this.showQuoteForm = true;
+  }
+
   openQuoteRequestForm() {
+    this.quotePlanId = null;
+    this.quoteBillingPeriod = null;
+    this.quotePlanSummary = '';
+    this.quoteDefaultContactName = this.currentOrg?.name || '';
+    this.quoteDefaultContactEmail = this.currentOrg?.email || '';
     this.quoteModalTitle = 'Demander un devis personnalisé';
     this.quoteSubmitLabel = 'Envoyer la demande';
     this.quoteDefaultMessage = '';
@@ -783,6 +872,11 @@ export class PricingPlansComponent implements OnInit, OnDestroy {
   }
 
   openSovereignBoxQuoteForm() {
+    this.quotePlanId = null;
+    this.quoteBillingPeriod = null;
+    this.quotePlanSummary = '';
+    this.quoteDefaultContactName = this.currentOrg?.name || '';
+    this.quoteDefaultContactEmail = this.currentOrg?.email || '';
     this.quoteModalTitle = 'Étude — Déploiement Souverain sur Site (Box Locale)';
     this.quoteSubmitLabel = 'Demander à être recontacté';
     this.quoteDefaultMessage = this.selectedMarket === 'DZ'

@@ -10,6 +10,8 @@ import { OrganizationAccountService, OrganizationUsageLog } from '../../core/ser
 import { OrganizationCreditsService } from '../../core/services/organization-credits.service';
 import { CurrencyService } from '../../core/services/currency.service';
 import { PaymentService, PaymentProvidersStatus } from '../../core/services/payment.service';
+import { BillingPeriod } from '../../core/services/quote-request.service';
+import { QuoteRequestFormComponent } from '../pricing/quote-request-form.component';
 import { Chart, ChartConfiguration, registerables } from 'chart.js';
 import { take } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
@@ -19,7 +21,7 @@ Chart.register(...registerables);
 @Component({
   selector: 'app-organization-stats',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, AsyncPipe],
+  imports: [CommonModule, FormsModule, RouterLink, AsyncPipe, QuoteRequestFormComponent],
   styleUrl: './organization-stats.component.css',
   template: `
     <div class="stats-container">
@@ -52,7 +54,7 @@ Chart.register(...registerables);
           <div class="alert-content">
             @if (isPlanExpired()) {
               <h3>Plan expiré — recherches IA suspendues</h3>
-              <p>Votre plan a expiré le <strong>{{ formatDate(organization.monthlyPlanEndDate!) }}</strong>. Seules les recherches assistées par IA sont suspendues jusqu'au renouvellement ; le décodage et la comparaison restent en accès libre.</p>
+              <p>Votre plan a expiré le <strong>{{ formatDate((organization.subscriptionEndDate || organization.monthlyPlanEndDate)!) }}</strong>. Seules les recherches assistées par IA sont suspendues jusqu'au renouvellement ; le décodage et la comparaison restent en accès libre.</p>
             } @else {
               <h3>Quota épuisé — recherches IA suspendues</h3>
               <p>Le quota de crédits de votre plan est atteint. Aucune recherche assistée par IA supplémentaire n'est autorisée jusqu'au renouvellement ; le décodage et la comparaison restent gratuits et illimités.</p>
@@ -144,13 +146,19 @@ Chart.register(...registerables);
                     }
                     <p><strong>Quota:</strong> {{ organization.monthlyQuota != null ? (organization.monthlyQuota | number) + ' crédits' : 'Illimité' }}</p>
                   } @else if (currentPlan.pricePerMonth !== null && currentPlan.pricePerMonth !== undefined && currentPlan.pricePerMonth > 0) {
+                    @if (organization.billingPeriod) {
+                      <p><strong>Formule :</strong> {{ organization.billingPeriod === 'ANNUAL' ? 'Abonnement 1 an' : 'Abonnement 1 mois' }}</p>
+                    }
                     @if (organization.monthlyQuota != null) {
                       <p><strong>Quota:</strong> {{ organization.monthlyQuota | number }} crédits/mois</p>
                     } @else {
                       <p><strong>Quota:</strong> Illimité</p>
                     }
+                    @if (organization.subscriptionStartDate && organization.subscriptionEndDate) {
+                      <p><strong>Période active :</strong> du {{ formatRenewalDate(organization.subscriptionStartDate) }} au {{ formatRenewalDate(organization.subscriptionEndDate) }} inclus</p>
+                    }
                     @if (organization.monthlyPlanEndDate) {
-                      <p><strong>Prochaine reconduction:</strong> {{ formatRenewalDate(organization.monthlyPlanEndDate) }}</p>
+                      <p><strong>{{ organization.billingPeriod === 'ANNUAL' ? 'Fin du cycle mensuel en cours :' : 'Valable jusqu’au :' }}</strong> {{ formatRenewalDate(organization.monthlyPlanEndDate) }}</p>
                     }
                   } @else if (currentPlan.pricePerRequest !== null && currentPlan.pricePerRequest !== undefined) {
                     <p><strong>Quota:</strong> Facturation à la requête</p>
@@ -203,22 +211,44 @@ Chart.register(...registerables);
                   </option>
                 }
               </select>
-              <button
-                class="btn btn-primary"
-                [class.btn-required]="organization.trialPermanentlyExpired"
-                (click)="openConfirmModal()"
-                [disabled]="isChangingPlan || !selectedPlanId"
-                [title]="(!selectedPlanId && organization.trialPermanentlyExpired) ? 'Sélectionnez un plan payant pour continuer' : ''">
-                @if (isChangingPlan) {
-                  <span>Redirection en cours...</span>
-                } @else if (organization.trialPermanentlyExpired && selectedPlanId) {
-                  <span>Payer et activer le plan</span>
-                } @else if (organization.trialPermanentlyExpired && !selectedPlanId) {
-                  <span>Sélectionnez un plan payant</span>
-                } @else {
-                  <span>Changer de plan</span>
-                }
-              </button>
+              @if (getSelectedPlan() && isPaidPlan(getSelectedPlan()!) && !isOnlinePaymentAvailable(getSelectedPlan()!)) {
+                <div class="wire-transfer-actions" style="display:flex;flex-wrap:wrap;gap:0.6rem;margin-top:0.75rem;">
+                  <button
+                    type="button"
+                    class="btn btn-primary"
+                    [class.btn-required]="organization.trialPermanentlyExpired"
+                    (click)="requestWireActivationForPlan(getSelectedPlan()!, 'MONTHLY')"
+                    [disabled]="isChangingPlan">
+                    Demander l'activation pour 1 mois
+                  </button>
+                  @if (getSelectedPlan()!.pricePerYear != null && getSelectedPlan()!.pricePerYear! > 0) {
+                    <button
+                      type="button"
+                      class="btn btn-secondary"
+                      (click)="requestWireActivationForPlan(getSelectedPlan()!, 'ANNUAL')"
+                      [disabled]="isChangingPlan">
+                      Demander l'activation pour 1 an
+                    </button>
+                  }
+                </div>
+              } @else {
+                <button
+                  class="btn btn-primary"
+                  [class.btn-required]="organization.trialPermanentlyExpired"
+                  (click)="openConfirmModal()"
+                  [disabled]="isChangingPlan || !selectedPlanId"
+                  [title]="confirmButtonTooltip">
+                  @if (isChangingPlan) {
+                    <span>Redirection en cours...</span>
+                  } @else if (organization.trialPermanentlyExpired && selectedPlanId) {
+                    <span>Payer et activer le plan</span>
+                  } @else if (organization.trialPermanentlyExpired && !selectedPlanId) {
+                    <span>Sélectionnez un plan payant</span>
+                  } @else {
+                    <span>Changer de plan</span>
+                  }
+                </button>
+              }
               @if (!organization.trialPermanentlyExpired) {
                 <a routerLink="/pricing" class="view-all-plans-link">Voir tous les plans tarifaires</a>
               }
@@ -287,17 +317,28 @@ Chart.register(...registerables);
               <button class="btn btn-secondary" (click)="closeConfirmModal()" [disabled]="isChangingPlan">
                 Annuler
               </button>
-              <button class="btn btn-primary" [class.btn-required]="organization && organization.trialPermanentlyExpired" (click)="changePricingPlan()" [disabled]="isChangingPlan">
-                @if (isChangingPlan) {
-                  <span>Traitement en cours...</span>
-                } @else if (selectedPlanForConfirmation && ((selectedPlanForConfirmation.pricePerMonth != null && selectedPlanForConfirmation.pricePerMonth > 0) || (selectedPlanForConfirmation.pricePerRequest != null && selectedPlanForConfirmation.pricePerRequest > 0))) {
-                  <span>{{ isOnlinePaymentAvailable(selectedPlanForConfirmation) ? 'Payer et activer le plan' : "Demander l'activation sur facture" }}</span>
-                } @else if (organization && organization.trialPermanentlyExpired) {
-                  <span>Valider le plan</span>
-                } @else {
-                  <span>Confirmer le changement</span>
+              @if (selectedPlanForConfirmation && isPaidPlan(selectedPlanForConfirmation) && !isOnlinePaymentAvailable(selectedPlanForConfirmation)) {
+                <button class="btn btn-primary" [class.btn-required]="organization && organization.trialPermanentlyExpired" (click)="requestWireActivationForPlan(selectedPlanForConfirmation, 'MONTHLY')" [disabled]="isChangingPlan">
+                  Demander l'activation pour 1 mois
+                </button>
+                @if (selectedPlanForConfirmation.pricePerYear != null && selectedPlanForConfirmation.pricePerYear > 0) {
+                  <button class="btn btn-secondary" (click)="requestWireActivationForPlan(selectedPlanForConfirmation, 'ANNUAL')" [disabled]="isChangingPlan">
+                    Demander l'activation pour 1 an
+                  </button>
                 }
-              </button>
+              } @else {
+                <button class="btn btn-primary" [class.btn-required]="organization && organization.trialPermanentlyExpired" (click)="changePricingPlan()" [disabled]="isChangingPlan">
+                  @if (isChangingPlan) {
+                    <span>Traitement en cours...</span>
+                  } @else if (selectedPlanForConfirmation && isPaidPlan(selectedPlanForConfirmation)) {
+                    <span>Payer et activer le plan</span>
+                  } @else if (organization && organization.trialPermanentlyExpired) {
+                    <span>Valider le plan</span>
+                  } @else {
+                    <span>Confirmer le changement</span>
+                  }
+                </button>
+              }
             </div>
           </div>
         </div>
@@ -447,6 +488,20 @@ Chart.register(...registerables);
         <div class="error-message">{{ errorMessage }}</div>
       }
     </div>
+
+    <app-quote-request-form
+      [showForm]="showTransferModal"
+      [modalTitle]="transferModalTitle"
+      [submitLabel]="transferSubmitLabel"
+      [defaultContactName]="organization?.name || ''"
+      [defaultContactEmail]="organization?.email || ''"
+      [defaultMessage]="transferDefaultMessage"
+      [pricingPlanId]="transferPlanId"
+      [billingPeriod]="transferBillingPeriod"
+      [planSummary]="transferPlanSummary"
+      [marketCode]="organization?.marketVersion?.toUpperCase() === 'DZ' ? 'DZ' : 'DEFAULT'"
+      (formClosed)="showTransferModal = false">
+    </app-quote-request-form>
   `,
 })
 export class OrganizationStatsComponent implements OnInit {
@@ -487,6 +542,19 @@ export class OrganizationStatsComponent implements OnInit {
   showConfirmModal = false;
   selectedPlanForConfirmation: PricingPlan | null = null;
   isRenewing = false;
+  showTransferModal = false;
+  transferModalTitle = 'Activation par virement bancaire';
+  transferSubmitLabel = 'Envoyer la demande';
+  transferDefaultMessage = '';
+  transferPlanId: number | null = null;
+  transferBillingPeriod: BillingPeriod | null = null;
+  transferPlanSummary = '';
+
+  get confirmButtonTooltip(): string {
+    return (!this.selectedPlanId && this.organization?.trialPermanentlyExpired)
+      ? 'Sélectionnez un plan payant pour continuer'
+      : '';
+  }
 
   private quotaChart: Chart | null = null;
 
@@ -695,6 +763,41 @@ export class OrganizationStatsComponent implements OnInit {
     });
   }
 
+  isPaidPlan(plan?: PricingPlan | null): boolean {
+    if (!plan) return false;
+    return (plan.pricePerMonth != null && plan.pricePerMonth > 0)
+      || (plan.pricePerRequest != null && plan.pricePerRequest > 0);
+  }
+
+  getSelectedPlan(): PricingPlan | null {
+    if (!this.selectedPlanId) return null;
+    const planId = typeof this.selectedPlanId === 'string'
+      ? parseInt(this.selectedPlanId, 10)
+      : this.selectedPlanId;
+    return this.pricingPlans.find(p => p.id === planId) || null;
+  }
+
+  requestWireActivationForPlan(plan: PricingPlan, period: BillingPeriod) {
+    this.showConfirmModal = false;
+    const sym = this.getPlanCurrencySymbol(plan);
+    const durationLabel = period === 'ANNUAL' ? '1 an' : '1 mois';
+    const price = period === 'ANNUAL' && plan.pricePerYear != null ? plan.pricePerYear : plan.pricePerMonth;
+    const priceStr = price != null ? `${price} ${sym}` : '';
+
+    this.transferPlanId = plan.id;
+    this.transferBillingPeriod = period;
+    this.transferPlanSummary = `${plan.name} — ${durationLabel}${priceStr ? ' (' + priceStr + ')' : ''}`;
+    this.transferModalTitle = `Activation par virement — ${durationLabel}`;
+    this.transferSubmitLabel = `Demander l'activation pour ${durationLabel}`;
+    this.transferDefaultMessage =
+      `Demande d'activation par virement bancaire :\n` +
+      `- Plan souhaité : ${plan.name}\n` +
+      `- Durée : ${durationLabel} (${period})\n` +
+      (priceStr ? `- Montant : ${priceStr}\n` : '') +
+      `- Entreprise : ${this.organization?.name || ''}`;
+    this.showTransferModal = true;
+  }
+
   isOnlinePaymentAvailable(plan?: PricingPlan | null): boolean {
     const isDz = (plan?.currency || '').toUpperCase() === 'DZD'
       || (plan?.marketVersion || '').toUpperCase() === 'DZ'
@@ -887,8 +990,8 @@ export class OrganizationStatsComponent implements OnInit {
           this.isChangingPlan = false;
           this.showConfirmModal = false;
           if (response.manualInvoiceFallback || response.url?.startsWith('/')) {
-            this.notificationService.info(response.message || 'Activation par virement sur facture requise.');
-            this.router.navigateByUrl(response.url || `/organization/quote-requests?mode=invoice&planId=${planIdToUse}`);
+            this.notificationService.info(response.message || 'Activation par virement bancaire requise.');
+            this.router.navigateByUrl(response.url || `/organization/quote-requests?mode=virement&planId=${planIdToUse}`);
             return;
           }
           window.location.href = response.url;
@@ -929,8 +1032,10 @@ export class OrganizationStatsComponent implements OnInit {
   }
 
   isPlanExpired(): boolean {
-    if (!this.organization?.monthlyPlanEndDate) return false;
-    return new Date(this.organization.monthlyPlanEndDate) < new Date();
+    const endIso = this.organization?.subscriptionEndDate || this.organization?.monthlyPlanEndDate;
+    if (!endIso) return false;
+    const todayIso = new Date().toISOString().slice(0, 10);
+    return endIso < todayIso;
   }
 
   isQuotaExhausted(): boolean {
@@ -959,8 +1064,8 @@ export class OrganizationStatsComponent implements OnInit {
       next: (response) => {
         this.isRenewing = false;
         if (response.manualInvoiceFallback || response.url?.startsWith('/')) {
-          this.notificationService.info(response.message || 'Activation par virement sur facture requise.');
-          this.router.navigateByUrl(response.url || `/organization/quote-requests?mode=invoice&planId=${this.organization?.pricingPlanId}`);
+          this.notificationService.info(response.message || 'Activation par virement bancaire requise.');
+          this.router.navigateByUrl(response.url || `/organization/quote-requests?mode=virement&planId=${this.organization?.pricingPlanId}`);
           return;
         }
         window.location.href = response.url;
