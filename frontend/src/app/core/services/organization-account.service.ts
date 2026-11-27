@@ -19,6 +19,11 @@ export interface OrganizationInfo {
   userCount?: number | null;
   currentMonthUsage?: number | null;
   marketVersion?: string | null;
+  billingPeriod?: 'MONTHLY' | 'ANNUAL' | null;
+  subscriptionStartDate?: string | null;
+  subscriptionEndDate?: string | null;
+  monthlyPlanStartDate?: string | null;
+  monthlyPlanEndDate?: string | null;
 }
 
 export interface OrganizationCollaborator {

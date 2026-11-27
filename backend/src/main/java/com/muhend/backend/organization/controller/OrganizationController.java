@@ -1,5 +1,6 @@
 package com.muhend.backend.organization.controller;
 
+import com.muhend.backend.organization.dto.ActivatePlanRequest;
 import com.muhend.backend.organization.dto.AddUserToOrganizationRequest;
 import com.muhend.backend.organization.dto.ChangePricingPlanRequest;
 import com.muhend.backend.organization.dto.CreateOrganizationRequest;
@@ -169,6 +170,29 @@ public class OrganizationController {
             @PathVariable Long id,
             @Valid @RequestBody ChangePricingPlanRequest request) {
         OrganizationDto organization = planChangeService.changePricingPlan(id, request.getPricingPlanId());
+        return ResponseEntity.ok(organization);
+    }
+
+    @PostMapping("/{id}/activate-plan")
+    @Operation(
+        summary = "Activer un plan tarifaire (virement 1 mois ou 1 an)",
+        description = "Active immédiatement ou à partir d'une date donnée un plan tarifaire pour une durée d'un mois (MONTHLY) " +
+                     "ou d'un an (ANNUAL) avec calcul de période jour j à jour j-1. Nécessite le rôle ADMIN.",
+        security = @SecurityRequirement(name = "bearerAuth")
+    )
+    public ResponseEntity<OrganizationDto> activatePlan(
+            @PathVariable Long id,
+            @RequestBody ActivatePlanRequest request) {
+        if (request == null || request.getPricingPlanId() == null) {
+            return ResponseEntity.badRequest().build();
+        }
+        OrganizationDto organization = planChangeService.activatePlan(
+                id,
+                request.getPricingPlanId(),
+                request.getBillingPeriod(),
+                request.getStartDate(),
+                Boolean.TRUE.equals(request.getExtendFromCurrentEndDate()),
+                request.getPaymentReference());
         return ResponseEntity.ok(organization);
     }
 

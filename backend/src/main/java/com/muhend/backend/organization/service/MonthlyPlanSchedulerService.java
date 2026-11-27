@@ -2,6 +2,7 @@ package com.muhend.backend.organization.service;
 
 import com.muhend.backend.invoice.service.InvoiceService;
 import com.muhend.backend.organization.dto.QuotaCheckResult;
+import com.muhend.backend.organization.model.BillingPeriod;
 import com.muhend.backend.organization.model.Organization;
 import com.muhend.backend.organization.repository.OrganizationRepository;
 import com.muhend.backend.pricing.dto.PricingPlanDto;
@@ -77,29 +78,36 @@ public class MonthlyPlanSchedulerService {
             }
         }
         
-        // 2. Reconduire automatiquement les plans mensuels expirés
-        List<Organization> orgsWithExpiredCycles = organizationRepository
+        // 2. Avancer les sous-cycles mensuels des abonnements annuels actifs (sans reconduction automatique à expiration)
+        List<Organization> orgsWithEndedMonthlyWindow = organizationRepository
             .findByMonthlyPlanEndDateLessThan(today)
             .stream()
-            .filter(org -> {
-                return org.getPricingPlanId() != null 
+            .filter(org -> org.getPricingPlanId() != null
                     && org.getPendingMonthlyPlanId() == null
-                    && org.getMonthlyPlanEndDate() != null;
-            })
+                    && org.getMonthlyPlanEndDate() != null)
             .collect(Collectors.toList());
-        
-        log.info("📋 Organisations avec cycle mensuel expiré à reconduire: {}", orgsWithExpiredCycles.size());
-        
-        for (Organization org : orgsWithExpiredCycles) {
+
+        log.info("📋 Organisations avec fenêtre mensuelle terminée à vérifier: {}", orgsWithEndedMonthlyWindow.size());
+
+        for (Organization org : orgsWithEndedMonthlyWindow) {
             try {
-                PricingPlanDto currentPlan = pricingPlanService.getPricingPlanById(org.getPricingPlanId());
-                if (currentPlan.getPricePerMonth() != null && currentPlan.getPricePerMonth().compareTo(java.math.BigDecimal.ZERO) > 0) {
-                    renewMonthlyPlanCycle(org, currentPlan);
-                    log.info("✅ Plan mensuel reconduit automatiquement pour l'organisation {}: plan {}", 
-                            org.getId(), currentPlan.getName());
+                boolean hasRemainingSubscriptionWindow = org.getSubscriptionStartDate() != null
+                        && org.getSubscriptionEndDate() != null
+                        && !today.isAfter(org.getSubscriptionEndDate());
+                if (hasRemainingSubscriptionWindow
+                        && (org.getBillingPeriod() == BillingPeriod.ANNUAL || !today.isBefore(org.getSubscriptionStartDate()))) {
+                    boolean advanced = planChangeService.advanceActiveSubscriptionCycleIfNeeded(org, today);
+                    if (advanced) {
+                        log.info("✅ Sous-cycle mensuel avancé pour l'organisation {} (abonnement {} actif jusqu'au {})",
+                                org.getId(), org.getBillingPeriod(), org.getSubscriptionEndDate());
+                    }
+                } else {
+                    log.debug("Abonnement expiré pour l'organisation {} (fin le {}) — aucune reconduction automatique",
+                            org.getId(),
+                            org.getSubscriptionEndDate() != null ? org.getSubscriptionEndDate() : org.getMonthlyPlanEndDate());
                 }
             } catch (Exception e) {
-                log.error("❌ Erreur lors de la reconduction du plan pour l'organisation {}: {}", 
+                log.error("❌ Erreur lors du traitement du cycle mensuel pour l'organisation {}: {}",
                         org.getId(), e.getMessage(), e);
             }
         }
@@ -217,30 +225,6 @@ public class MonthlyPlanSchedulerService {
         org.setPendingMonthlyPlanId(null);
         org.setPendingMonthlyPlanChangeDate(null);
         
-        organizationRepository.save(org);
-    }
-    
-    /**
-     * Reconduit automatiquement un cycle mensuel avec le même plan.
-     */
-    private void renewMonthlyPlanCycle(Organization org, PricingPlanDto plan) {
-        // Générer facture pour le cycle expiré
-        if (org.getMonthlyPlanStartDate() != null && org.getMonthlyPlanEndDate() != null) {
-            try {
-                invoiceService.generateMonthlyPlanCycleInvoice(
-                    org.getId(),
-                    plan,
-                    org.getMonthlyPlanStartDate(),
-                    org.getMonthlyPlanEndDate()
-                );
-            } catch (Exception e) {
-                log.error("Erreur lors de la génération de la facture de reconduction pour l'organisation {}: {}", 
-                        org.getId(), e.getMessage(), e);
-            }
-        }
-        
-        // Réinitialiser le cycle via PlanChangeService (dédupliqué)
-        planChangeService.initializeMonthlyPlanCycle(org, plan);
         organizationRepository.save(org);
     }
 }

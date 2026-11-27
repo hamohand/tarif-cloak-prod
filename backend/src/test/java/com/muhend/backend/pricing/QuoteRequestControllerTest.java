@@ -1,7 +1,9 @@
 package com.muhend.backend.pricing;
 
 import com.muhend.backend.email.service.EmailService;
+import com.muhend.backend.organization.dto.ActivatePlanRequest;
 import com.muhend.backend.organization.dto.OrganizationDto;
+import com.muhend.backend.organization.model.BillingPeriod;
 import com.muhend.backend.organization.service.OrganizationService;
 import com.muhend.backend.pricing.controller.QuoteRequestController;
 import com.muhend.backend.pricing.dto.CreateQuoteRequestDto;
@@ -140,5 +142,55 @@ class QuoteRequestControllerTest {
 
         ResponseEntity<?> eleventh = controller.createQuoteRequest(req, httpReq);
         assertEquals(HttpStatus.TOO_MANY_REQUESTS, eleventh.getStatusCode());
+    }
+
+    @Test
+    void wireTransferPlanRequest_shouldNotifyDedicatedActivationEmailAndReturnReference() {
+        Jwt jwt = Jwt.withTokenValue("tok")
+                .header("alg", "none")
+                .claim("sub", "kc-user-7")
+                .build();
+        SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken(jwt, null));
+
+        OrganizationDto org = new OrganizationDto();
+        org.setId(15L);
+        when(organizationService.getOrganizationIdByUserId("kc-user-7")).thenReturn(15L);
+        when(organizationService.getOrganizationById(15L)).thenReturn(org);
+        when(quoteRequestService.createQuoteRequest(any(CreateQuoteRequestDto.class))).thenAnswer(inv -> {
+            CreateQuoteRequestDto arg = inv.getArgument(0);
+            QuoteRequestDto dto = new QuoteRequestDto();
+            dto.setId(88L);
+            dto.setOrganizationId(arg.getOrganizationId());
+            dto.setPricingPlanId(arg.getPricingPlanId());
+            dto.setBillingPeriod(arg.getBillingPeriod());
+            dto.setPaymentReference("TCI-2026-0088");
+            dto.setContactName(arg.getContactName());
+            dto.setContactEmail(arg.getContactEmail());
+            return dto;
+        });
+
+        CreateQuoteRequestDto req = new CreateQuoteRequestDto(null, "ACME", "contact@acme.fr", "Demande activation", 4L, BillingPeriod.ANNUAL);
+        ResponseEntity<?> response = controller.createQuoteRequest(req, mock(HttpServletRequest.class));
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        QuoteRequestDto body = (QuoteRequestDto) response.getBody();
+        assertNotNull(body);
+        assertEquals("TCI-2026-0088", body.getPaymentReference());
+        verify(emailService).sendWireTransferActivationRequestEmail(eq("notifications@enclume-numerique.com"), eq(body));
+    }
+
+    @Test
+    void activateQuoteRequest_shouldReturnUpdatedDto() {
+        ActivatePlanRequest payload = new ActivatePlanRequest();
+        payload.setBillingPeriod(BillingPeriod.ANNUAL);
+        QuoteRequestDto activated = new QuoteRequestDto();
+        activated.setId(88L);
+        activated.setStatus(QuoteRequest.QuoteStatus.RESPONDED);
+        when(quoteRequestService.activateFromQuoteRequest(88L, payload)).thenReturn(activated);
+
+        ResponseEntity<?> response = controller.activateQuoteRequest(88L, payload);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals(activated, response.getBody());
     }
 }

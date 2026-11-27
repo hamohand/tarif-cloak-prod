@@ -1,5 +1,6 @@
 package com.muhend.backend.pricing.model;
 
+import com.muhend.backend.organization.model.BillingPeriod;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -7,6 +8,8 @@ import lombok.NoArgsConstructor;
 import org.hibernate.annotations.DynamicInsert;
 import org.hibernate.annotations.DynamicUpdate;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 /**
@@ -52,6 +55,31 @@ public class QuoteRequest {
     
     @Column(name = "responded_at")
     private LocalDateTime respondedAt;
+
+    @Column(name = "pricing_plan_id")
+    private Long pricingPlanId;
+
+    @Column(name = "billing_period", length = 20)
+    @Enumerated(EnumType.STRING)
+    private BillingPeriod billingPeriod;
+
+    @Column(name = "amount", precision = 10, scale = 2)
+    private BigDecimal amount;
+
+    @Column(name = "currency", length = 10)
+    private String currency;
+
+    @Column(name = "payment_reference", length = 50)
+    private String paymentReference;
+
+    @Column(name = "activated_at")
+    private LocalDateTime activatedAt;
+
+    @Column(name = "activated_start_date")
+    private LocalDate activatedStartDate;
+
+    @Column(name = "activated_end_date")
+    private LocalDate activatedEndDate;
     
     @PrePersist
     protected void onCreate() {

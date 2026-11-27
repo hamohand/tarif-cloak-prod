@@ -6,6 +6,7 @@ import com.muhend.backend.invoice.service.InvoiceService;
 import com.muhend.backend.organization.dto.OrganizationDto;
 import com.muhend.backend.organization.dto.OrganizationMapper;
 import com.muhend.backend.organization.dto.QuotaCheckResult;
+import com.muhend.backend.organization.model.BillingPeriod;
 import com.muhend.backend.organization.model.Organization;
 import com.muhend.backend.organization.model.OrganizationUser;
 import com.muhend.backend.organization.repository.OrganizationRepository;
@@ -174,6 +175,9 @@ public class PlanChangeService {
         } else {
             organization.setPricingPlanId(null);
             organization.setTrialExpiresAt(null);
+            organization.setBillingPeriod(null);
+            organization.setSubscriptionStartDate(null);
+            organization.setSubscriptionEndDate(null);
             organization.setMonthlyPlanStartDate(null);
             organization.setMonthlyPlanEndDate(null);
             organization.setPendingMonthlyPlanId(null);
@@ -279,6 +283,9 @@ public class PlanChangeService {
         if (plan.getPricePerMonth() != null && plan.getPricePerMonth().compareTo(BigDecimal.ZERO) > 0) {
             initializeMonthlyPlanCycle(org, plan);
         } else {
+            org.setBillingPeriod(null);
+            org.setSubscriptionStartDate(null);
+            org.setSubscriptionEndDate(null);
             org.setMonthlyPlanStartDate(null);
             org.setMonthlyPlanEndDate(null);
         }
@@ -290,14 +297,42 @@ public class PlanChangeService {
     }
 
     /**
-     * Active un plan tarifaire pour une organisation après confirmation de paiement.
+     * Active un plan tarifaire pour une organisation après confirmation de paiement (1 mois par défaut).
      */
     @Transactional
     public void activatePlanAfterPayment(Long organizationId, Long planId) {
+        activatePlan(organizationId, planId, BillingPeriod.MONTHLY, null, false, null);
+    }
+
+    /**
+     * Active un plan tarifaire pour une organisation (virement bancaire ou passerelle en ligne)
+     * avec calcul exact de la période (jour j au jour j-1) pour 1 mois ou 1 an.
+     */
+    @Transactional
+    public OrganizationDto activatePlan(
+            Long organizationId,
+            Long planId,
+            BillingPeriod billingPeriod,
+            LocalDate requestedStartDate,
+            boolean extendFromCurrentEndDate,
+            String paymentReference) {
+        if (planId == null) {
+            throw new IllegalArgumentException("L'identifiant du plan tarifaire est obligatoire");
+        }
         Organization org = organizationRepository.findById(organizationId)
                 .orElseThrow(() -> new IllegalArgumentException("Organisation introuvable: " + organizationId));
+        PricingPlanDto plan = pricingPlanService.getPricingPlanById(planId);
 
-        if (org.getPricingPlanId() != null
+        LocalDate today = LocalDate.now();
+        BillingPeriod effectivePeriod = billingPeriod != null ? billingPeriod : BillingPeriod.MONTHLY;
+        LocalDate currentActiveEnd = org.getSubscriptionEndDate() != null
+                ? org.getSubscriptionEndDate()
+                : org.getMonthlyPlanEndDate();
+        LocalDate effectiveStart = SubscriptionPeriodCalculator.resolveEffectiveStartDate(
+                requestedStartDate, extendFromCurrentEndDate, currentActiveEnd, today);
+
+        if (!effectiveStart.isAfter(today)
+                && org.getPricingPlanId() != null
                 && org.getMonthlyPlanStartDate() != null
                 && org.getMonthlyPlanEndDate() != null) {
             try {
@@ -308,23 +343,110 @@ public class PlanChangeService {
                             org.getMonthlyPlanStartDate(), org.getMonthlyPlanEndDate());
                 }
             } catch (Exception e) {
-                log.error("Erreur génération facture de clôture pour org {}: {}", organizationId, e.getMessage(), e);
+                log.error("Erreur génération document de clôture pour org {}: {}", organizationId, e.getMessage(), e);
             }
         }
 
-        PricingPlanDto plan = pricingPlanService.getPricingPlanById(planId);
-        applyPlanChangeImmediately(org, plan);
-        if (plan.getPricePerMonth() != null && plan.getPricePerMonth().compareTo(BigDecimal.ZERO) > 0) {
+        SubscriptionPeriodCalculator.DateRange subRange =
+                SubscriptionPeriodCalculator.computeSubscriptionRange(effectiveStart, effectivePeriod);
+        SubscriptionPeriodCalculator.DateRange firstMonthCycle =
+                SubscriptionPeriodCalculator.computeInitialMonthlyCycle(effectiveStart);
+
+        org.setPricingPlanId(plan.getId());
+        org.setMonthlyQuota(plan.getMonthlyQuota());
+        org.setBillingPeriod(effectivePeriod);
+        org.setSubscriptionStartDate(subRange.start());
+        org.setSubscriptionEndDate(subRange.end());
+
+        boolean keepCurrentMonthCycle = extendFromCurrentEndDate
+                && effectiveStart.isAfter(today)
+                && org.getMonthlyPlanStartDate() != null
+                && org.getMonthlyPlanEndDate() != null
+                && !org.getMonthlyPlanEndDate().isBefore(today);
+
+        if (!keepCurrentMonthCycle) {
+            org.setMonthlyPlanStartDate(firstMonthCycle.start());
+            org.setMonthlyPlanEndDate(firstMonthCycle.end());
+        }
+
+        org.setPendingMonthlyPlanId(null);
+        org.setPendingMonthlyPlanChangeDate(null);
+        org.setPendingPayPerRequestPlanId(null);
+        org.setPendingPayPerRequestChangeDate(null);
+
+        boolean isPaidPlan = (plan.getPricePerMonth() != null && plan.getPricePerMonth().compareTo(BigDecimal.ZERO) > 0)
+                || (plan.getPricePerRequest() != null && plan.getPricePerRequest().compareTo(BigDecimal.ZERO) > 0);
+        if (isPaidPlan) {
+            org.setTrialExpiresAt(null);
             org.setTrialPermanentlyExpired(false);
         }
-        organizationRepository.save(org);
+        org.setEnabled(true);
 
-        int deleted = usageLogRepository.deleteByOrganizationId(organizationId);
-        log.info("Plan {} activé pour l'organisation {} — {} logs supprimés pour le nouveau cycle",
-                planId, organizationId, deleted);
+        org = organizationRepository.save(org);
 
-        quotaAlertRepository.deleteByOrganizationId(organizationId);
-        log.info("Alertes quota supprimées pour l'organisation {} après renouvellement du plan", organizationId);
+        if (!effectiveStart.isAfter(today) && !keepCurrentMonthCycle) {
+            int deleted = usageLogRepository.deleteByOrganizationId(organizationId);
+            quotaAlertRepository.deleteByOrganizationId(organizationId);
+            collaboratorService.reactivateAllCollaborators(org);
+            log.info("Plan {} ({}) activé pour l'organisation {} du {} au {} — {} logs réinitialisés",
+                    planId, effectivePeriod, organizationId, subRange.start(), subRange.end(), deleted);
+        } else {
+            log.info("Plan {} ({}) planifié pour l'organisation {} du {} au {} (réf: {})",
+                    planId, effectivePeriod, organizationId, subRange.start(), subRange.end(), paymentReference);
+        }
+
+        try {
+            if (org.getEmail() != null && !org.getEmail().isBlank()) {
+                emailService.sendPlanActivatedEmail(
+                        org.getEmail().trim(),
+                        org.getName(),
+                        plan.getName(),
+                        effectivePeriod,
+                        subRange.start(),
+                        subRange.end(),
+                        plan.getMonthlyQuota(),
+                        paymentReference);
+            }
+        } catch (Exception e) {
+            log.warn("Erreur lors de l'envoi de l'email de confirmation d'activation pour l'organisation {}: {}",
+                    organizationId, e.getMessage());
+        }
+
+        return organizationMapper.toDtoWithUserCount(org);
+    }
+
+    /**
+     * Fait avancer le sous-cycle mensuel actif si l'organisation dispose d'un abonnement annuel en cours
+     * (ou d'un abonnement programmé démarrant à la suite d'un cycle précédent) dont le mois courant est clos.
+     */
+    @Transactional
+    public boolean advanceActiveSubscriptionCycleIfNeeded(Organization org, LocalDate today) {
+        if (org == null || org.getSubscriptionStartDate() == null || org.getSubscriptionEndDate() == null) {
+            return false;
+        }
+        LocalDate refDate = today != null ? today : LocalDate.now();
+        if (refDate.isBefore(org.getSubscriptionStartDate()) || refDate.isAfter(org.getSubscriptionEndDate())) {
+            return false;
+        }
+        boolean cycleMissingOrEnded = org.getMonthlyPlanEndDate() == null || refDate.isAfter(org.getMonthlyPlanEndDate());
+        if (!cycleMissingOrEnded) {
+            return false;
+        }
+        Optional<SubscriptionPeriodCalculator.DateRange> nextCycle = org.getBillingPeriod() == BillingPeriod.ANNUAL
+                ? SubscriptionPeriodCalculator.computeMonthlySubCycleForDate(
+                        org.getSubscriptionStartDate(), org.getSubscriptionEndDate(), refDate)
+                : Optional.of(new SubscriptionPeriodCalculator.DateRange(
+                        org.getSubscriptionStartDate(), org.getSubscriptionEndDate()));
+        if (nextCycle.isPresent()) {
+            org.setMonthlyPlanStartDate(nextCycle.get().start());
+            org.setMonthlyPlanEndDate(nextCycle.get().end());
+            organizationRepository.save(org);
+            quotaAlertRepository.deleteByOrganizationId(org.getId());
+            log.info("Sous-cycle mensuel avancé pour l'organisation {}: {} -> {}",
+                    org.getId(), nextCycle.get().start(), nextCycle.get().end());
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -460,9 +582,22 @@ public class PlanChangeService {
             return false;
         }
 
+        LocalDate today = LocalDate.now();
+        LocalDate effectiveSubscriptionEnd = organization.getSubscriptionEndDate() != null
+                ? organization.getSubscriptionEndDate()
+                : organization.getMonthlyPlanEndDate();
+
+        if (effectiveSubscriptionEnd != null && today.isAfter(effectiveSubscriptionEnd)) {
+            log.debug("Organisation {} bloquée : abonnement expiré le {}",
+                    organization.getId(), effectiveSubscriptionEnd);
+            return false;
+        }
+
+        advanceActiveSubscriptionCycleIfNeeded(organization, today);
+
         if (organization.getMonthlyPlanEndDate() != null
-                && LocalDate.now().isAfter(organization.getMonthlyPlanEndDate())) {
-            log.debug("Organisation {} bloquée : plan mensuel expiré le {}",
+                && today.isAfter(organization.getMonthlyPlanEndDate())) {
+            log.debug("Organisation {} bloquée : cycle mensuel expiré le {}",
                     organization.getId(), organization.getMonthlyPlanEndDate());
             return false;
         }
@@ -475,7 +610,6 @@ public class PlanChangeService {
                 start = organization.getMonthlyPlanStartDate().atStartOfDay();
                 end = organization.getMonthlyPlanEndDate().atTime(23, 59, 59, 999999999);
             } else {
-                LocalDate today = LocalDate.now();
                 start = today.withDayOfMonth(1).atStartOfDay();
                 end = today.withDayOfMonth(today.lengthOfMonth()).atTime(23, 59, 59, 999999999);
             }
@@ -539,16 +673,20 @@ public class PlanChangeService {
     }
 
     /**
-     * Initialise un nouveau cycle mensuel pour une organisation.
+     * Initialise un nouveau cycle mensuel (jour j au jour j-1) pour une organisation.
      */
     public void initializeMonthlyPlanCycle(Organization org, PricingPlanDto plan) {
         LocalDate today = LocalDate.now();
-        org.setMonthlyPlanStartDate(today);
-        LocalDate endDate = today.plusMonths(1).minusDays(1);
-        org.setMonthlyPlanEndDate(endDate);
+        SubscriptionPeriodCalculator.DateRange cycle =
+                SubscriptionPeriodCalculator.computeInitialMonthlyCycle(today);
+        org.setBillingPeriod(BillingPeriod.MONTHLY);
+        org.setSubscriptionStartDate(cycle.start());
+        org.setSubscriptionEndDate(cycle.end());
+        org.setMonthlyPlanStartDate(cycle.start());
+        org.setMonthlyPlanEndDate(cycle.end());
         org.setMonthlyQuota(plan.getMonthlyQuota());
         log.info("Cycle mensuel initialisé pour l'organisation {}: du {} au {} (inclus)",
-                org.getId(), today, endDate);
+                org.getId(), cycle.start(), cycle.end());
     }
 
     /**
