@@ -211,15 +211,29 @@ public class QuoteRequestController {
         }
     }
     
+    @GetMapping("/pending-counts")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(
+        summary = "Compter les demandes en attente par boîte",
+        description = "Retourne le nombre de demandes de devis (PENDING) et de demandes d'activation (PENDING). Réservé aux administrateurs.",
+        security = @SecurityRequirement(name = "bearerAuth")
+    )
+    public ResponseEntity<Map<String, Long>> getPendingCounts() {
+        return ResponseEntity.ok(quoteRequestService.getPendingCounts());
+    }
+
     @GetMapping
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(
-        summary = "Récupérer toutes les demandes de devis",
-        description = "Retourne toutes les demandes de devis. Réservé aux administrateurs.",
+        summary = "Récupérer toutes les demandes de devis ou d'activation",
+        description = "Retourne toutes les demandes (filtrables via ?type=QUOTE|ACTIVATION). Réservé aux administrateurs.",
         security = @SecurityRequirement(name = "bearerAuth")
     )
-    public ResponseEntity<List<QuoteRequestDto>> getAllQuoteRequests() {
-        List<QuoteRequestDto> requests = quoteRequestService.getAllQuoteRequests();
+    public ResponseEntity<List<QuoteRequestDto>> getAllQuoteRequests(
+            @RequestParam(required = false) String type) {
+        List<QuoteRequestDto> requests = (type == null || type.isBlank())
+                ? quoteRequestService.getAllQuoteRequests()
+                : quoteRequestService.getQuoteRequests(type, null);
         return ResponseEntity.ok(requests);
     }
     
@@ -293,13 +307,17 @@ public class QuoteRequestController {
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(
         summary = "Récupérer les demandes de devis par statut",
-        description = "Retourne les demandes de devis filtrées par statut. Réservé aux administrateurs.",
+        description = "Retourne les demandes filtrées par statut (et optionnellement ?type=QUOTE|ACTIVATION). Réservé aux administrateurs.",
         security = @SecurityRequirement(name = "bearerAuth")
     )
-    public ResponseEntity<List<QuoteRequestDto>> getQuoteRequestsByStatus(@PathVariable String status) {
+    public ResponseEntity<List<QuoteRequestDto>> getQuoteRequestsByStatus(
+            @PathVariable String status,
+            @RequestParam(required = false) String type) {
         try {
             QuoteRequest.QuoteStatus quoteStatus = QuoteRequest.QuoteStatus.valueOf(status.toUpperCase());
-            List<QuoteRequestDto> requests = quoteRequestService.getQuoteRequestsByStatus(quoteStatus);
+            List<QuoteRequestDto> requests = (type == null || type.isBlank())
+                    ? quoteRequestService.getQuoteRequestsByStatus(quoteStatus)
+                    : quoteRequestService.getQuoteRequests(type, quoteStatus);
             return ResponseEntity.ok(requests);
         } catch (IllegalArgumentException e) {
             log.error("Statut invalide: {}", status);

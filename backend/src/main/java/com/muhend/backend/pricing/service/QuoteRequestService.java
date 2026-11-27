@@ -21,6 +21,7 @@ import java.time.LocalDateTime;
 import java.time.Year;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
@@ -105,10 +106,7 @@ public class QuoteRequestService {
      */
     @Transactional(readOnly = true)
     public List<QuoteRequestDto> getAllQuoteRequests() {
-        List<QuoteRequest> requests = quoteRequestRepository.findAllByOrderByCreatedAtDesc();
-        return requests.stream()
-                .map(r -> toDto(r, null))
-                .collect(Collectors.toList());
+        return getQuoteRequests(null, null);
     }
 
     /**
@@ -116,10 +114,45 @@ public class QuoteRequestService {
      */
     @Transactional(readOnly = true)
     public List<QuoteRequestDto> getQuoteRequestsByStatus(QuoteRequest.QuoteStatus status) {
-        List<QuoteRequest> requests = quoteRequestRepository.findByStatusOrderByCreatedAtDesc(status);
+        return getQuoteRequests(null, status);
+    }
+
+    /**
+     * Récupère les demandes filtrées par type (QUOTE / ACTIVATION) et/ou par statut.
+     */
+    @Transactional(readOnly = true)
+    public List<QuoteRequestDto> getQuoteRequests(String type, QuoteRequest.QuoteStatus status) {
+        String normalizedType = type != null ? type.trim().toUpperCase() : "";
+        List<QuoteRequest> requests;
+        if ("ACTIVATION".equals(normalizedType)) {
+            requests = status != null
+                    ? quoteRequestRepository.findByStatusAndPricingPlanIdIsNotNullOrderByCreatedAtDesc(status)
+                    : quoteRequestRepository.findByPricingPlanIdIsNotNullOrderByCreatedAtDesc();
+        } else if ("QUOTE".equals(normalizedType)) {
+            requests = status != null
+                    ? quoteRequestRepository.findByStatusAndPricingPlanIdIsNullOrderByCreatedAtDesc(status)
+                    : quoteRequestRepository.findByPricingPlanIdIsNullOrderByCreatedAtDesc();
+        } else {
+            requests = status != null
+                    ? quoteRequestRepository.findByStatusOrderByCreatedAtDesc(status)
+                    : quoteRequestRepository.findAllByOrderByCreatedAtDesc();
+        }
         return requests.stream()
                 .map(r -> toDto(r, null))
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * Retourne le nombre de demandes en attente séparé par boîte admin (devis vs activations).
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Long> getPendingCounts() {
+        long quotePending = quoteRequestRepository.countByStatusAndPricingPlanIdIsNull(QuoteRequest.QuoteStatus.PENDING);
+        long activationPending = quoteRequestRepository.countByStatusAndPricingPlanIdIsNotNull(QuoteRequest.QuoteStatus.PENDING);
+        return Map.of(
+                "quoteRequestsPending", quotePending,
+                "activationRequestsPending", activationPending
+        );
     }
 
     /**

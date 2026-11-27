@@ -8,6 +8,7 @@ import { NotificationService } from '../../../core/services/notification.service
 import { MarketProfileService } from '../../../core/services/market-profile.service';
 import { OrganizationAccountService, OrganizationInfo } from '../../../core/services/organization-account.service';
 import { PaymentService } from '../../../core/services/payment.service';
+import { QuoteRequestService } from '../../../core/services/quote-request.service';
 import { UserService } from '../../../core/services/user.service';
 import { EditionService } from '../../../core/services/edition.service';
 import { LicenseApiService, LicenseStatus } from '../../../core/services/license-api.service';
@@ -283,9 +284,19 @@ import { of } from 'rxjs';
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
               Factures
             </a>
+            <a routerLink="/admin/activation-requests" routerLinkActive="router-link-active" class="admin-nav-link">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+              Demandes d'activations
+              @if (pendingActivationRequestsCount > 0) {
+                <span class="alert-badge">{{ pendingActivationRequestsCount }}</span>
+              }
+            </a>
             <a routerLink="/admin/quote-requests" routerLinkActive="router-link-active" class="admin-nav-link">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 00-2-2h-4a2 2 0 00-2 2v2M12 12v3M10.5 13.5h3"/></svg>
               Demandes de devis
+              @if (pendingQuoteRequestsCount > 0) {
+                <span class="alert-badge">{{ pendingQuoteRequestsCount }}</span>
+              }
             </a>
             <a routerLink="/admin/pending-registrations" class="admin-nav-link">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
@@ -713,6 +724,7 @@ import { of } from 'rxjs';
     }
 
     .admin-nav-link {
+      position: relative;
       display: inline-flex;
       align-items: center;
       gap: 0.4rem;
@@ -938,6 +950,7 @@ export class NavbarComponent implements OnInit, OnDestroy {
   private marketProfileService = inject(MarketProfileService);
   private organizationAccountService = inject(OrganizationAccountService);
   private paymentService = inject(PaymentService);
+  private quoteRequestService = inject(QuoteRequestService);
   private userService = inject(UserService);
 
   private editionService = inject(EditionService);
@@ -975,6 +988,8 @@ export class NavbarComponent implements OnInit, OnDestroy {
   alertCount = 0;
   newInvoicesCount = 0;
   overdueInvoicesCount = 0;
+  pendingQuoteRequestsCount = 0;
+  pendingActivationRequestsCount = 0;
   orgQuota: number | null = null;
   quotaMode: string | null = null;
   creditsRemaining = 0;
@@ -1034,6 +1049,7 @@ export class NavbarComponent implements OnInit, OnDestroy {
       this.loadAlertCount();
       this.loadNewInvoicesCount();
       this.loadOverdueInvoicesCount();
+      this.loadAdminPendingCounts();
     }
     this.loadOrgQuota();
     this.extraSubscriptions.add(
@@ -1045,6 +1061,16 @@ export class NavbarComponent implements OnInit, OnDestroy {
       this.router.events.pipe(filter(event => event instanceof NavigationEnd)).subscribe(() => {
         this.loadOrgQuota();
         this.quotaRefreshTrigger$.next();
+        if (!this.isLocalMode()) {
+          this.loadAdminPendingCounts();
+        }
+      })
+    );
+    this.extraSubscriptions.add(
+      this.quoteRequestService.countsChanged$.subscribe(() => {
+        if (!this.isLocalMode()) {
+          this.loadAdminPendingCounts();
+        }
       })
     );
     this.extraSubscriptions.add(
@@ -1059,6 +1085,7 @@ export class NavbarComponent implements OnInit, OnDestroy {
         this.loadAlertCount();
         this.loadNewInvoicesCount();
         this.loadOverdueInvoicesCount();
+        this.loadAdminPendingCounts();
       }
       this.quotaRefreshTrigger$.next();
       this.loadOrgQuota();
@@ -1070,6 +1097,21 @@ export class NavbarComponent implements OnInit, OnDestroy {
       this.refreshSubscription.unsubscribe();
     }
     this.extraSubscriptions.unsubscribe();
+  }
+
+  loadAdminPendingCounts() {
+    if (!this.isAdmin()) {
+      this.pendingQuoteRequestsCount = 0;
+      this.pendingActivationRequestsCount = 0;
+      return;
+    }
+    this.quoteRequestService.getPendingCounts().subscribe({
+      next: (counts) => {
+        this.pendingQuoteRequestsCount = counts.quoteRequestsPending ?? 0;
+        this.pendingActivationRequestsCount = counts.activationRequestsPending ?? 0;
+      },
+      error: () => {}
+    });
   }
 
   loadAlertCount() {

@@ -24,6 +24,9 @@ import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 
+import java.util.List;
+import java.util.Map;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -192,5 +195,23 @@ class QuoteRequestControllerTest {
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals(activated, response.getBody());
+    }
+
+    @Test
+    void pendingCountsAndTypeFilter_shouldDelegateToService() {
+        when(quoteRequestService.getPendingCounts())
+                .thenReturn(Map.of("quoteRequestsPending", 2L, "activationRequestsPending", 3L));
+        QuoteRequestDto act = new QuoteRequestDto();
+        act.setId(99L);
+        when(quoteRequestService.getQuoteRequests("ACTIVATION", null)).thenReturn(List.of(act));
+
+        var countsResp = controller.getPendingCounts();
+        var listResp = controller.getAllQuoteRequests("ACTIVATION");
+
+        assertEquals(HttpStatus.OK, countsResp.getStatusCode());
+        assertEquals(2L, countsResp.getBody().get("quoteRequestsPending"));
+        assertEquals(3L, countsResp.getBody().get("activationRequestsPending"));
+        assertEquals(1, listResp.getBody().size());
+        assertEquals(99L, listResp.getBody().get(0).getId());
     }
 }

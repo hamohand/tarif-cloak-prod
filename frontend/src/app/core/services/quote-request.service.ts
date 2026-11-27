@@ -1,9 +1,15 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { Observable } from 'rxjs';
+import { HttpClient, HttpParams } from '@angular/common/http';
+import { Observable, Subject } from 'rxjs';
 import { environment } from '../../../environments/environment';
 
 export type BillingPeriod = 'MONTHLY' | 'ANNUAL';
+export type AdminRequestBoxMode = 'QUOTE' | 'ACTIVATION';
+
+export interface AdminPendingCounts {
+  quoteRequestsPending: number;
+  activationRequestsPending: number;
+}
 
 export interface CreateQuoteRequestDto {
   organizationId?: number;
@@ -58,6 +64,12 @@ export interface ActivatePlanRequest {
 export class QuoteRequestService {
   private http = inject(HttpClient);
   private baseUrl = `${environment.apiUrl}/quote-requests`;
+  private countsChangedSubject = new Subject<void>();
+  countsChanged$ = this.countsChangedSubject.asObservable();
+
+  notifyCountsChanged() {
+    this.countsChangedSubject.next();
+  }
 
   createQuoteRequest(dto: CreateQuoteRequestDto): Observable<QuoteRequestDto> {
     return this.http.post<QuoteRequestDto>(this.baseUrl, dto);
@@ -71,12 +83,24 @@ export class QuoteRequestService {
     return this.http.get<QuoteRequestDto[]>(`${this.baseUrl}/my-organization`);
   }
 
-  getAllQuoteRequests(): Observable<QuoteRequestDto[]> {
-    return this.http.get<QuoteRequestDto[]>(this.baseUrl);
+  getAllQuoteRequests(type?: AdminRequestBoxMode): Observable<QuoteRequestDto[]> {
+    let params = new HttpParams();
+    if (type) {
+      params = params.set('type', type);
+    }
+    return this.http.get<QuoteRequestDto[]>(this.baseUrl, { params });
   }
 
-  getQuoteRequestsByStatus(status: string): Observable<QuoteRequestDto[]> {
-    return this.http.get<QuoteRequestDto[]>(`${this.baseUrl}/status/${status}`);
+  getQuoteRequestsByStatus(status: string, type?: AdminRequestBoxMode): Observable<QuoteRequestDto[]> {
+    let params = new HttpParams();
+    if (type) {
+      params = params.set('type', type);
+    }
+    return this.http.get<QuoteRequestDto[]>(`${this.baseUrl}/status/${status}`, { params });
+  }
+
+  getPendingCounts(): Observable<AdminPendingCounts> {
+    return this.http.get<AdminPendingCounts>(`${this.baseUrl}/pending-counts`);
   }
 
   getQuoteRequestById(id: number): Observable<QuoteRequestDto> {

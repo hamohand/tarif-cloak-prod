@@ -124,6 +124,13 @@ export const routes: Routes = [
   {
     path: 'admin/quote-requests',
     component: QuoteRequestsAdminComponent,
+    data: { mode: 'QUOTE' },
+    canActivate: [saasOnlyGuard, authGuard, adminGuard]
+  },
+  {
+    path: 'admin/activation-requests',
+    component: QuoteRequestsAdminComponent,
+    data: { mode: 'ACTIVATION' },
     canActivate: [saasOnlyGuard, authGuard, adminGuard]
   },
   {

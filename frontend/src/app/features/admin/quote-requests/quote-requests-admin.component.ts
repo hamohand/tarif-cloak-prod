@@ -1,7 +1,9 @@
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { QuoteRequestService, QuoteRequestDto, UpdateQuoteRequestDto, ActivatePlanRequest, BillingPeriod } from '../../../core/services/quote-request.service';
+import { ActivatedRoute } from '@angular/router';
+import { Subscription } from 'rxjs';
+import { QuoteRequestService, QuoteRequestDto, UpdateQuoteRequestDto, ActivatePlanRequest, BillingPeriod, AdminRequestBoxMode } from '../../../core/services/quote-request.service';
 import { NotificationService } from '../../../core/services/notification.service';
 
 @Component({
@@ -10,7 +12,14 @@ import { NotificationService } from '../../../core/services/notification.service
   imports: [CommonModule, FormsModule],
   template: `
     <div class="quote-requests-admin-container">
-      <h2>💼 Gestion des Demandes de Devis</h2>
+      <div class="page-header-row">
+        <h2>{{ pageTitle }}</h2>
+        @if (pendingCount > 0) {
+          <span class="pending-counter-pill">
+            {{ pendingCount }} {{ pendingCount === 1 ? 'demande en attente' : 'demandes en attente' }}
+          </span>
+        }
+      </div>
 
       <!-- Filtres -->
       <div class="filters-bar">
@@ -227,8 +236,28 @@ import { NotificationService } from '../../../core/services/notification.service
 
     h2 {
       color: var(--neu-text-heading);
-      margin-bottom: 2rem;
+      margin: 0;
       font-family: var(--font-display);
+    }
+
+    .page-header-row {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      flex-wrap: wrap;
+      margin-bottom: 2rem;
+    }
+
+    .pending-counter-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.35rem 0.9rem;
+      border-radius: 999px;
+      background: var(--neu-accent-danger);
+      color: #ffffff;
+      font-size: 0.85rem;
+      font-weight: 700;
+      box-shadow: var(--neu-extruded-sm);
     }
 
     .filters-bar {
@@ -630,10 +659,14 @@ import { NotificationService } from '../../../core/services/notification.service
     }
   `]
 })
-export class QuoteRequestsAdminComponent implements OnInit {
+export class QuoteRequestsAdminComponent implements OnInit, OnDestroy {
   private quoteRequestService = inject(QuoteRequestService);
   private notificationService = inject(NotificationService);
+  private route = inject(ActivatedRoute);
 
+  mode: AdminRequestBoxMode = 'QUOTE';
+  pendingCount = 0;
+  private routeSub?: Subscription;
   quoteRequests: QuoteRequestDto[] = [];
   loading = true;
   error = '';
@@ -643,17 +676,40 @@ export class QuoteRequestsAdminComponent implements OnInit {
   activationForms: { [key: number]: ActivatePlanRequest } = {};
   isActivating: { [key: number]: boolean } = {};
 
+  get pageTitle(): string {
+    return this.mode === 'ACTIVATION'
+      ? '⚡ Demandes d\'activations par virement'
+      : '💼 Demandes de devis';
+  }
+
   ngOnInit() {
-    this.loadQuoteRequests();
+    this.routeSub = this.route.data.subscribe(data => {
+      this.mode = (data['mode'] as AdminRequestBoxMode) || 'QUOTE';
+      this.selectedStatus = '';
+      this.loadQuoteRequests();
+    });
+  }
+
+  ngOnDestroy() {
+    this.routeSub?.unsubscribe();
   }
 
   loadQuoteRequests() {
     this.loading = true;
     this.error = '';
-    
-    const request = this.selectedStatus 
-      ? this.quoteRequestService.getQuoteRequestsByStatus(this.selectedStatus)
-      : this.quoteRequestService.getAllQuoteRequests();
+
+    this.quoteRequestService.getPendingCounts().subscribe({
+      next: counts => {
+        this.pendingCount = this.mode === 'ACTIVATION'
+          ? (counts.activationRequestsPending ?? 0)
+          : (counts.quoteRequestsPending ?? 0);
+      },
+      error: () => {}
+    });
+
+    const request = this.selectedStatus
+      ? this.quoteRequestService.getQuoteRequestsByStatus(this.selectedStatus, this.mode)
+      : this.quoteRequestService.getAllQuoteRequests(this.mode);
 
     request.subscribe({
       next: (requests) => {
@@ -710,6 +766,8 @@ export class QuoteRequestsAdminComponent implements OnInit {
         // Réinitialiser les champs de mise à jour
         this.requestUpdates[id] = { status: undefined, adminNotes: '' };
         this.isUpdating[id] = false;
+        this.quoteRequestService.notifyCountsChanged();
+        this.loadPendingCountOnly();
         this.notificationService.success('Demande mise à jour avec succès');
       },
       error: (err) => {
@@ -717,6 +775,17 @@ export class QuoteRequestsAdminComponent implements OnInit {
         this.notificationService.error('Erreur lors de la mise à jour: ' + (err.error?.message || err.message || 'Erreur inconnue'));
         console.error('Erreur:', err);
       }
+    });
+  }
+
+  private loadPendingCountOnly() {
+    this.quoteRequestService.getPendingCounts().subscribe({
+      next: counts => {
+        this.pendingCount = this.mode === 'ACTIVATION'
+          ? (counts.activationRequestsPending ?? 0)
+          : (counts.quoteRequestsPending ?? 0);
+      },
+      error: () => {}
     });
   }
 
@@ -746,6 +815,8 @@ export class QuoteRequestsAdminComponent implements OnInit {
           this.quoteRequests[index] = updated;
         }
         this.isActivating[request.id] = false;
+        this.quoteRequestService.notifyCountsChanged();
+        this.loadPendingCountOnly();
         const startStr = updated.activatedStartDate ? this.formatShortDate(updated.activatedStartDate) : '';
         const endStr = updated.activatedEndDate ? this.formatShortDate(updated.activatedEndDate) : '';
         this.notificationService.success(
