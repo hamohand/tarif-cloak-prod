@@ -160,6 +160,7 @@ class EmailServiceTest {
         assertTrue(plainText.contains("PAYMENT_REFERENCE=TCI-2026-0042"));
         assertTrue(plainText.contains("BILLING_PERIOD=ANNUAL"));
         assertTrue(plainText.contains("POST https://tarif.enclume-numerique.com/api/quote-requests/42/activate"));
+        assertTrue(plainText.contains("https://tarif.enclume-numerique.com/admin/activation-requests"));
         assertTrue(plainText.contains("JSON={\"requestId\":42"));
     }
 

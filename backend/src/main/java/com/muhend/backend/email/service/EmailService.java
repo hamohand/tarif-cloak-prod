@@ -769,7 +769,7 @@ public class EmailService {
             String messageText = notBlankOr(req.getMessage(), "(Aucun message complémentaire)");
 
             String baseUrl = trimTrailingSlash(getFrontendUrl());
-            String adminQuoteUrl = baseUrl + "/admin/quote-requests";
+            String adminQuoteUrl = baseUrl + "/admin/activation-requests";
             String apiActivateQuoteEndpoint = "POST " + baseUrl + "/api/quote-requests/" + nullToEmpty(req.getId()) + "/activate";
             String apiActivateOrgEndpoint = req.getOrganizationId() != null
                     ? "POST " + baseUrl + "/api/admin/organizations/" + req.getOrganizationId() + "/activate-plan"

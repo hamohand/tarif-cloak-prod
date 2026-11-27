@@ -1,5 +1,5 @@
 import { Component, OnInit, inject, OnDestroy, signal } from '@angular/core';
-import { Router, RouterLink, RouterLinkActive } from '@angular/router';
+import { Router, NavigationEnd, RouterLink, RouterLinkActive } from '@angular/router';
 import { Observable, interval, Subscription, combineLatest } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
 import { AlertService } from '../../../core/services/alert.service';
@@ -10,11 +10,12 @@ import { OrganizationAccountService } from '../../../core/services/organization-
 import { LayoutService } from '../../../core/services/layout.service';
 import { OrganizationCreditsService } from '../../../core/services/organization-credits.service';
 import { PaymentService } from '../../../core/services/payment.service';
+import { QuoteRequestService } from '../../../core/services/quote-request.service';
 import { UserService } from '../../../core/services/user.service';
 import { EditionService } from '../../../core/services/edition.service';
 import { environment } from '../../../../environments/environment';
 import { AsyncPipe, CommonModule } from '@angular/common';
-import { take, map, catchError, switchMap, shareReplay } from 'rxjs/operators';
+import { take, map, catchError, switchMap, shareReplay, filter } from 'rxjs/operators';
 import { of } from 'rxjs';
 
 @Component({
@@ -347,9 +348,19 @@ import { of } from 'rxjs';
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
               Factures
             </a>
+            <a routerLink="/admin/activation-requests" routerLinkActive="router-link-active" class="admin-nav-link">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+              Demandes d'activations
+              @if (pendingActivationRequestsCount > 0) {
+                <span class="alert-badge">{{ pendingActivationRequestsCount }}</span>
+              }
+            </a>
             <a routerLink="/admin/quote-requests" routerLinkActive="router-link-active" class="admin-nav-link">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 00-2-2h-4a2 2 0 00-2 2v2M12 12v3M10.5 13.5h3"/></svg>
               Demandes de devis
+              @if (pendingQuoteRequestsCount > 0) {
+                <span class="alert-badge">{{ pendingQuoteRequestsCount }}</span>
+              }
             </a>
             <a routerLink="/admin/pending-registrations" class="admin-nav-link">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
@@ -910,6 +921,7 @@ import { of } from 'rxjs';
     }
 
     .admin-nav-link {
+      position: relative;
       display: inline-flex;
       align-items: center;
       gap: 0.4rem;
@@ -1247,6 +1259,7 @@ export class NavbarComponent implements OnInit, OnDestroy {
   private marketProfileService = inject(MarketProfileService);
   private organizationAccountService = inject(OrganizationAccountService);
   private paymentService = inject(PaymentService);
+  private quoteRequestService = inject(QuoteRequestService);
   private userService = inject(UserService);
   public readonly layout = inject(LayoutService);
   public readonly orgCredits = inject(OrganizationCreditsService);
@@ -1281,9 +1294,12 @@ export class NavbarComponent implements OnInit, OnDestroy {
   alertCount = 0;
   newInvoicesCount = 0;
   overdueInvoicesCount = 0;
+  pendingQuoteRequestsCount = 0;
+  pendingActivationRequestsCount = 0;
   private previousInvoicesCount: number | null = null;
   private previousOverdueInvoicesCount: number | null = null;
   private refreshSubscription?: Subscription;
+  private adminCountsSubscriptions = new Subscription();
 
   ngOnInit() {
     this.isAuthenticated$ = this.authService.isAuthenticated();
@@ -1332,11 +1348,23 @@ export class NavbarComponent implements OnInit, OnDestroy {
     this.loadAlertCount();
     this.loadNewInvoicesCount();
     this.loadOverdueInvoicesCount();
-    // Rafraîchir les compteurs d'alertes et factures toutes les 30 secondes
-    this.refreshSubscription = interval(30000).subscribe(() => {
+    this.loadAdminPendingCounts();
+    this.adminCountsSubscriptions.add(
+      this.router.events.pipe(filter(event => event instanceof NavigationEnd)).subscribe(() => {
+        this.loadAdminPendingCounts();
+      })
+    );
+    this.adminCountsSubscriptions.add(
+      this.quoteRequestService.countsChanged$.subscribe(() => {
+        this.loadAdminPendingCounts();
+      })
+    );
+    // Rafraîchir les compteurs d'alertes, factures et demandes admin toutes les 15 secondes
+    this.refreshSubscription = interval(15000).subscribe(() => {
       this.loadAlertCount();
       this.loadNewInvoicesCount();
       this.loadOverdueInvoicesCount();
+      this.loadAdminPendingCounts();
     });
   }
 
@@ -1344,6 +1372,22 @@ export class NavbarComponent implements OnInit, OnDestroy {
     if (this.refreshSubscription) {
       this.refreshSubscription.unsubscribe();
     }
+    this.adminCountsSubscriptions.unsubscribe();
+  }
+
+  loadAdminPendingCounts() {
+    if (!this.isAdmin()) {
+      this.pendingQuoteRequestsCount = 0;
+      this.pendingActivationRequestsCount = 0;
+      return;
+    }
+    this.quoteRequestService.getPendingCounts().subscribe({
+      next: (counts) => {
+        this.pendingQuoteRequestsCount = counts.quoteRequestsPending ?? 0;
+        this.pendingActivationRequestsCount = counts.activationRequestsPending ?? 0;
+      },
+      error: () => {}
+    });
   }
 
   loadAlertCount() {
