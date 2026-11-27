@@ -128,6 +128,7 @@ services:
       SMTP_AUTH: "${SMTP_AUTH:-true}"
       SMTP_STARTTLS: "${SMTP_STARTTLS:-true}"
       SMTP_STARTTLS_REQUIRED: "${SMTP_STARTTLS_REQUIRED:-true}"
+      SMTP_LOCALHOST: "${SMTP_LOCALHOST:-enclume-numerique.com}"
       SMTP_FROM: "${SMTP_FROM:-noreply@enclume-numerique.com}"
       SMTP_FROM_NAME: "${SMTP_FROM_NAME:-Enclume Numérique}"
       EMAIL_ADMIN_HSCODE: "${EMAIL_ADMIN_HSCODE:-}"

@@ -78,6 +78,7 @@ spring:
           connectiontimeout: ${SMTP_CONNECTION_TIMEOUT:5000}
           timeout: ${SMTP_TIMEOUT:5000}
           writetimeout: ${SMTP_WRITE_TIMEOUT:5000}
+          localhost: ${SMTP_LOCALHOST:enclume-numerique.com}
     from: ${SMTP_FROM:noreply@enclume-numerique.com}
     from-name: ${SMTP_FROM_NAME:Enclume Numérique}
 
