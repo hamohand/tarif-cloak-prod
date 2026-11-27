@@ -34,10 +34,10 @@ import { RouterLink } from '@angular/router';
         <div class="free-tools-box">
           <p class="free-tools-title">Les outils gratuits restent accessibles sans limite :</p>
           <div class="free-tools-links">
-            <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="contact-item free-tool-link">
+            <a routerLink="/recherche/decodage/dz/code" class="contact-item free-tool-link">
               <span>Décodeur par code (gratuit)</span>
             </a>
-            <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'compare' }" class="contact-item free-tool-link">
+            <a routerLink="/recherche/decodage/comparateur/code" class="contact-item free-tool-link">
               <span>Comparateur DZ ↔ UE (gratuit)</span>
             </a>
             <a routerLink="/" class="contact-item free-tool-link">

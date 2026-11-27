@@ -217,6 +217,13 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
       : '10 chiffres · Tarif douanier algérien';
   }
 
+  get selectedModeSummary(): string {
+    if (this.searchEndpoint === 'positions10') {
+      return this.currentZone === 'EU' ? 'NC8 (UE) — 8 chiffres' : 'P10 (DZ) — 10 chiffres';
+    }
+    return 'HS-06 International — 6 chiffres';
+  }
+
   getBatchModeBadge(batch: BatchInfo | null | undefined): string {
     const ep = batch?.endpoint || 'positions6';
     const zn = batch?.zone || 'DZ';

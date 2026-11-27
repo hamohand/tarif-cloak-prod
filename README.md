@@ -18,12 +18,14 @@ Application SaaS de recherche et de décodage de codes de nomenclature douanièr
 
 ## Fonctionnalités
 
-- **Recherche HS-code** : saisie libre en toute langue, l'IA retourne la position tarifaire la plus pertinente avec justification (10 crédits)
-- **Recherche Position10** : descente jusqu'au niveau sous-position avec titres hiérarchiques (15 crédits)
-- **Décodage inverse HS** : à partir d'un code 2, 4 ou 6 chiffres, retourne la hiérarchie section → chapitre → position6 (2 crédits)
-- **Décodage inverse P10** : à partir d'un code 2, 4, 6 ou 10 chiffres, retourne la hiérarchie complète avec titres (5 crédits)
-- **Recherche par liste** : traitement simultané de plusieurs produits en mode HS-06, P10 (DZ) ou NC8 (UE)
-- **Recherche par lots** : jusqu'à 1 000 articles en traitement asynchrone (API batch OpenAI / Anthropic) en mode HS-06, P10 (DZ) ou NC8 (UE)
+L'espace **Recherche** (`/recherche`) est organisé en 3 niveaux : catégorie → référentiel → mode.
+
+- **Recherche de code tarifaire** (`/recherche/code/{hs6|dz|ue|comparateur}/{produit|liste|batch}`) : à partir d'une désignation libre, l'IA retourne la position tarifaire avec justification
+  - Référentiels : **HScode international** (HS6, 10 crédits), **DZ Algérie - P10** (15 crédits), **UE Europe - NC8** (15 crédits), **Comparateur DZ - UE** (P10 + NC8 côte à côte avec badge de concordance HS6, 2 recherches = 30 crédits)
+  - Modes : **par produit**, **liste en temps réel** (import de fichier, coût par ligne), **liste en batch** (jusqu'à 1 000 articles en traitement asynchrone, API batch OpenAI / Anthropic)
+- **Recherche de désignation - décodage** (`/recherche/decodage/{hs6|dz|ue|comparateur}/{code|liste}`) : à partir d'un code, hiérarchie section → chapitre → position → ligne tarifaire et données réglementaires ; gratuit pour les comptes connectés, aperçu limité pour les visiteurs
+  - Modes : **par code** et **par liste de codes** (collage ou import CSV, 200 codes max, export CSV — endpoint `POST /api/decode-p10/batch`, comptes connectés)
+- Les anciennes URL (`/recherche/search-position10`, `/recherche/search`, `/recherche/searchListLots`, `/recherche/batch-search`, `/recherche/decode-p10?mode=…`) redirigent vers les nouvelles
 - **Gestion multi-organisations** : invitation de collaborateurs, suivi de l'utilisation par organisation
 - **Plans tarifaires** : essai gratuit, plans mensuels avec quotas en crédits, paiement Chargily Pay (DZD)
 - **Facturation** : factures, historique, alertes de quota

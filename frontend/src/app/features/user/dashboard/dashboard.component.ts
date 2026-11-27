@@ -90,7 +90,7 @@ import { take } from 'rxjs/operators';
                       : "Le quota de recherche IA de votre organisation est épuisé." }}
                     Le <strong>Décodeur officiel</strong> et le <strong>Comparateur DZ ↔ UE</strong> restent gratuits et illimités.
                   </p>
-                  <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="btn-free-access">
+                  <a routerLink="/recherche/decodage/dz/code" class="btn-free-access">
                     Accéder aux outils gratuits →
                   </a>
                 </div>

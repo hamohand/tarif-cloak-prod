@@ -35,53 +35,11 @@
         <h3>Importez votre fichier de données</h3>
         <p class="subtitle">Un produit par ligne, une seule colonne — aucun en-tête requis.</p>
 
-        <div class="search-mode-panel neumorphic-inset">
-          <div class="search-mode-header">
-            <span class="search-mode-title">Type de recherche</span>
-            <div class="zone-inline-switch" role="group" aria-label="Zone tarifaire">
-              <button type="button"
-                      class="zone-mini-btn"
-                      [class.active]="currentZone !== 'EU'"
-                      (click)="state.setZone('DZ')">
-                DZ · Algérie
-              </button>
-              <button type="button"
-                      class="zone-mini-btn eu"
-                      [class.active]="currentZone === 'EU'"
-                      (click)="state.setZone('EU')">
-                UE · Europe
-              </button>
-            </div>
-          </div>
-
-          <div class="search-mode-grid" role="radiogroup" aria-label="Type de recherche douanière">
-            <button type="button"
-                    role="radio"
-                    [attr.aria-checked]="searchEndpoint === 'positions10'"
-                    class="mode-option-card"
-                    [class.selected]="searchEndpoint === 'positions10'"
-                    [class.eu-mode]="currentZone === 'EU'"
-                    (click)="setSearchEndpoint('positions10')">
-              <div class="mode-option-top">
-                <span class="mode-option-name">{{ nationalCodeShortLabel }}</span>
-                <span class="mode-cost-pill">15 cr / art.</span>
-              </div>
-              <span class="mode-option-desc">{{ nationalCodeDigitsLabel }}</span>
-            </button>
-
-            <button type="button"
-                    role="radio"
-                    [attr.aria-checked]="searchEndpoint === 'positions6'"
-                    class="mode-option-card"
-                    [class.selected]="searchEndpoint === 'positions6'"
-                    (click)="setSearchEndpoint('positions6')">
-              <div class="mode-option-top">
-                <span class="mode-option-name">HS-06 International</span>
-                <span class="mode-cost-pill">10 cr / art.</span>
-              </div>
-              <span class="mode-option-desc">6 chiffres · Système Harmonisé OMD</span>
-            </button>
-          </div>
+        <div class="search-mode-summary neumorphic-inset">
+          <span class="search-mode-title">Référentiel</span>
+          <strong class="summary-value">{{ selectedModeSummary }}</strong>
+          <span class="mode-cost-pill">{{ creditsPerArticle }} cr / art.</span>
+          <span class="summary-hint">Changez de référentiel dans la barre ci-dessus.</span>
         </div>
 
         <div class="upload-area">
@@ -128,53 +86,11 @@
           <div class="file-count"><strong>Coût estimé :</strong> {{ estimatedTotalCredits | number }} crédits</div>
         </div>
 
-        <div class="search-mode-panel neumorphic-inset">
-          <div class="search-mode-header">
-            <span class="search-mode-title">Type de recherche</span>
-            <div class="zone-inline-switch" role="group" aria-label="Zone tarifaire">
-              <button type="button"
-                      class="zone-mini-btn"
-                      [class.active]="currentZone !== 'EU'"
-                      (click)="state.setZone('DZ')">
-                DZ · Algérie
-              </button>
-              <button type="button"
-                      class="zone-mini-btn eu"
-                      [class.active]="currentZone === 'EU'"
-                      (click)="state.setZone('EU')">
-                UE · Europe
-              </button>
-            </div>
-          </div>
-
-          <div class="search-mode-grid" role="radiogroup" aria-label="Type de recherche douanière">
-            <button type="button"
-                    role="radio"
-                    [attr.aria-checked]="searchEndpoint === 'positions10'"
-                    class="mode-option-card"
-                    [class.selected]="searchEndpoint === 'positions10'"
-                    [class.eu-mode]="currentZone === 'EU'"
-                    (click)="setSearchEndpoint('positions10')">
-              <div class="mode-option-top">
-                <span class="mode-option-name">{{ nationalCodeShortLabel }}</span>
-                <span class="mode-cost-pill">15 cr / art.</span>
-              </div>
-              <span class="mode-option-desc">{{ nationalCodeDigitsLabel }}</span>
-            </button>
-
-            <button type="button"
-                    role="radio"
-                    [attr.aria-checked]="searchEndpoint === 'positions6'"
-                    class="mode-option-card"
-                    [class.selected]="searchEndpoint === 'positions6'"
-                    (click)="setSearchEndpoint('positions6')">
-              <div class="mode-option-top">
-                <span class="mode-option-name">HS-06 International</span>
-                <span class="mode-cost-pill">10 cr / art.</span>
-              </div>
-              <span class="mode-option-desc">6 chiffres · Système Harmonisé OMD</span>
-            </button>
-          </div>
+        <div class="search-mode-summary neumorphic-inset">
+          <span class="search-mode-title">Référentiel</span>
+          <strong class="summary-value">{{ selectedModeSummary }}</strong>
+          <span class="mode-cost-pill">{{ creditsPerArticle }} cr / art.</span>
+          <span class="summary-hint">Changez de référentiel dans la barre ci-dessus.</span>
         </div>
 
         <div class="batch-settings neumorphic-inset">

@@ -24,8 +24,8 @@ import { QuoteRequestFormComponent } from '../pricing/quote-request-form.compone
             <p>Continuez à consulter les nomenclatures officielles via le Décodage par code et la Comparaison DZ ↔ UE.</p>
           </div>
           <div class="free-tools-actions">
-            <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="btn-free-tool">Décodeur par code</a>
-            <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'compare' }" class="btn-free-tool">Comparateur DZ ↔ UE</a>
+            <a routerLink="/recherche/decodage/dz/code" class="btn-free-tool">Décodeur par code</a>
+            <a routerLink="/recherche/decodage/comparateur/code" class="btn-free-tool">Comparateur DZ ↔ UE</a>
           </div>
         </div>
 

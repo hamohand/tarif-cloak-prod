@@ -155,11 +155,11 @@ import { environment } from '../../../environments/environment';
       @if ((showRequestButtons$ | async) && !isBetaMode) {
         <section class="secondary-tools" aria-label="Outils de traitement groupé et gestion">
           @if (canMakeRequests$ | async) {
-            <a routerLink="/recherche/searchListLots" class="secondary-card">
+            <a routerLink="/recherche/code/dz/liste" class="secondary-card">
               <h3>Recherche sur liste de produits</h3>
               <p>Importez un tableau de désignations pour qualifier plusieurs lignes en une opération.</p>
             </a>
-            <a routerLink="/recherche/batch-search" class="secondary-card">
+            <a routerLink="/recherche/code/dz/batch" class="secondary-card">
               <h3>Traitement par lots</h3>
               <p>Soumettez un volume important de marchandises en traitement différé.</p>
             </a>
@@ -606,11 +606,12 @@ export class HomeComponent {
   }
 
   openSearch(): void {
-    this.router.navigate(['/recherche/search-position10']);
+    const ref = this.state.zone === 'EU' ? 'ue' : 'dz';
+    this.router.navigate(['/recherche/code', ref, 'produit']);
   }
 
   openDecoder(compareMode: boolean): void {
-    this.state.compareMode = compareMode;
-    this.router.navigate(['/recherche/decode-p10']);
+    const ref = compareMode ? 'comparateur' : (this.state.zone === 'EU' ? 'ue' : 'dz');
+    this.router.navigate(['/recherche/decodage', ref, 'code']);
   }
 }

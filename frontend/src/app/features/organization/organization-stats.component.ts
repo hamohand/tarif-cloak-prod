@@ -40,7 +40,7 @@ Chart.register(...registerables);
               <strong>Veuillez sélectionner un plan tarifaire ci-dessous pour réactiver la recherche IA.</strong>
             </p>
             <div class="renewal-actions">
-              <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="btn btn-secondary" style="text-decoration: none; display: inline-flex; align-items: center;">
+              <a routerLink="/recherche/decodage/dz/code" class="btn btn-secondary" style="text-decoration: none; display: inline-flex; align-items: center;">
                 Décodeur &amp; Comparateur (gratuit)
               </a>
             </div>
@@ -74,7 +74,7 @@ Chart.register(...registerables);
               } @else {
                 <a routerLink="/choose-plan" class="btn btn-renew">Gérer mon plan</a>
               }
-              <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="btn btn-secondary" style="text-decoration: none; display: inline-flex; align-items: center; margin-top: 0.75rem;">
+              <a routerLink="/recherche/decodage/dz/code" class="btn btn-secondary" style="text-decoration: none; display: inline-flex; align-items: center; margin-top: 0.75rem;">
                 Décodeur &amp; Comparateur (gratuit)
               </a>
             </div>

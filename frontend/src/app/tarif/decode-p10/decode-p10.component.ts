@@ -1,7 +1,7 @@
 import { Component, inject, OnDestroy, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { OAuthService } from 'angular-oauth2-oidc';
 import { Subscription } from 'rxjs';
 import { DecodeCodeItem, DecodeResult, Hs6ComparisonResult, SearchService } from '../services/search.service';
@@ -818,10 +818,9 @@ export class DecodeP10Component implements OnInit, OnDestroy {
   private searchService = inject(SearchService);
   private oauthService = inject(OAuthService);
   private state = inject(SearchStateService);
-  private route = inject(ActivatedRoute);
+  private router = inject(Router);
   private zoneSub?: Subscription;
   private compareSub?: Subscription;
-  private querySub?: Subscription;
 
   guestDecodesRemaining$ = this.searchService.guestDecodesRemaining$;
 
@@ -839,15 +838,7 @@ export class DecodeP10Component implements OnInit, OnDestroy {
   }
 
   ngOnInit(): void {
-    this.querySub = this.route.queryParamMap.subscribe(params => {
-      const mode = params.get('mode');
-      if (mode === 'compare') {
-        this.state.compareMode = true;
-      } else if (mode === 'decode') {
-        this.state.compareMode = false;
-      }
-    });
-
+    // Le mode (décodage / comparateur) et la zone sont fixés par la route (searchContextGuard).
     this.compareMode = this.state.compareMode;
 
     if (!this.isAuthenticated) {
@@ -886,7 +877,6 @@ export class DecodeP10Component implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.zoneSub?.unsubscribe();
     this.compareSub?.unsubscribe();
-    this.querySub?.unsubscribe();
   }
 
   cleanDesc(text?: string | null): string {
@@ -955,7 +945,7 @@ export class DecodeP10Component implements OnInit, OnDestroy {
     if (this.compareMode) {
       this.compare();
     } else {
-      this.state.compareMode = true;
+      this.router.navigate(['/recherche/decodage/comparateur/code']);
     }
   }
 

@@ -55,6 +55,15 @@ export interface GuestQuotaStatus {
   reason?: string | null;
 }
 
+export type DecodeBatchRef = 'HS6' | 'DZ' | 'EU' | 'COMPARE';
+
+export interface DecodeBatchItem {
+  input: string;
+  result: DecodeResult | null;
+  comparison: Hs6ComparisonResult | null;
+  error: string | null;
+}
+
 export class ApiSearchError extends Error {
   constructor(message: string, public readonly status: number) {
     super(message);
@@ -179,6 +188,17 @@ export class SearchService {
     );
     this.compareCache.set(key, req$);
     return req$;
+  }
+
+  /**
+   * Décodage par liste de codes (comptes connectés, gratuit, 200 codes max).
+   * ref : HS6, DZ (P10), EU (NC8) ou COMPARE (concordance HS6 DZ/UE).
+   */
+  decodeBatch(ref: DecodeBatchRef, codes: string[]): Observable<DecodeBatchItem[]> {
+    return this.http.post<DecodeBatchItem[]>(`${this.decodeP10ApiUrl}/batch`, { ref, codes }).pipe(
+      map(items => (Array.isArray(items) ? items : [])),
+      catchError(err => this.handleError(err))
+    );
   }
 
   searchCodes(

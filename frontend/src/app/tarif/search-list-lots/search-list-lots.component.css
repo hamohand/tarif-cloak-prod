@@ -787,3 +787,25 @@
   .action-bar button { width: 100%; }
 }
 
+
+/* Référentiel fixé par la barre de navigation de l'espace Recherche */
+.search-mode-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin: 12px 0 16px;
+  border-radius: 10px;
+}
+
+.search-mode-summary .summary-value {
+  color: #F8FAFC;
+  font-size: 0.9rem;
+}
+
+.search-mode-summary .summary-hint {
+  margin-left: auto;
+  font-size: 0.75rem;
+  color: var(--neu-text-muted, #64748B);
+}

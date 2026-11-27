@@ -5,6 +5,15 @@ import { DecodeResult, Hs6ComparisonResult } from './search.service';
 export type TariffZone = 'DZ' | 'EU';
 export type TariffSearchEndpoint = 'positions6' | 'positions10';
 
+/** Catégorie de premier niveau de l'espace Recherche. */
+export type SearchCategory = 'code' | 'decodage';
+/** Référentiel (second niveau) : HS6 international, P10 DZ, NC8 UE ou comparateur DZ-UE. */
+export type SearchRef = 'hs6' | 'dz' | 'ue' | 'comparateur';
+/** Mode (troisième niveau) : recherche par produit / liste / batch, ou décodage par code / liste. */
+export type SearchMode = 'produit' | 'liste' | 'batch' | 'code';
+
+export const SEARCH_REFS: SearchRef[] = ['hs6', 'dz', 'ue', 'comparateur'];
+
 export interface SearchResultItem {
   decoded: DecodeResult;
   justification: string | null;
@@ -30,6 +39,15 @@ export class SearchStateService {
 
   searchTerm_p10_eu: string = '';
   searchDecoded_p10_eu: SearchResultItem[] | null = null;
+
+  // Comparateur de recherche DZ P10 + UE NC8 (même désignation, 2 résultats)
+  compareSearchTerm: string = '';
+  searchDecoded_cmp_dz: SearchResultItem[] | null = null;
+  searchDecoded_cmp_eu: SearchResultItem[] | null = null;
+
+  // Décodage par liste de codes (par référentiel)
+  decodeListInput: Partial<Record<SearchRef, string>> = {};
+  decodeListResults: Partial<Record<SearchRef, unknown[] | null>> = {};
 
   // DecodeComponent
   decodeInput: string = '';

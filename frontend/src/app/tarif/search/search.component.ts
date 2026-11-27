@@ -1,4 +1,4 @@
-import { Component, inject, OnDestroy, OnInit } from '@angular/core';
+import { Component, EventEmitter, inject, Input, OnDestroy, OnInit, Output } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -44,7 +44,8 @@ interface GroupedP4 {
   standalone: true,
   imports: [CommonModule, FormsModule, RouterLink, CustomsCardComponent],
   template: `
-    <div class="search-container">
+    <div class="search-container" [class.embedded]="embedded">
+      @if (!embedded) {
       <!-- Bandeau aperçu découverte pour visiteurs non connectés -->
       @if (!isAuthenticated) {
         <div class="guest-banner">
@@ -91,6 +92,7 @@ interface GroupedP4 {
           <button type="button" class="example-chip" (click)="searchExample(ex)">{{ ex }}</button>
         }
       </div>
+      }
 
       @if (isLoading) {
         <div class="loading">{{ loadingStageLabel }}</div>
@@ -106,8 +108,8 @@ interface GroupedP4 {
             </div>
           } @else if (errorStatus === 429) {
             <div class="error-actions">
-              <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="error-free-btn">Décodeur par code (gratuit)</a>
-              <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'compare' }" class="error-free-btn">Comparateur DZ ↔ UE (gratuit)</a>
+              <a routerLink="/recherche/decodage/dz/code" class="error-free-btn">Décodage par code (gratuit)</a>
+              <a routerLink="/recherche/decodage/comparateur/code" class="error-free-btn">Comparateur de codes DZ ↔ UE (gratuit)</a>
               @if (isOrganizationAccount && !isBetaMode) {
                 <a routerLink="/choose-plan" class="error-cta">Gérer mon plan</a>
               }
@@ -255,6 +257,11 @@ interface GroupedP4 {
       max-width: 980px;
       margin: 0 auto;
       animation: fadeIn 0.25s ease;
+    }
+
+    .search-container.embedded {
+      padding: 0;
+      max-width: none;
     }
 
     @keyframes fadeIn {
@@ -609,6 +616,15 @@ interface GroupedP4 {
   `]
 })
 export class SearchComponent implements OnInit, OnDestroy {
+  /** Zone imposée (mode comparateur) : P10 DZ ou NC8 UE, indépendamment de la zone partagée. */
+  @Input() fixedZone?: TariffZone;
+  /** Mode intégré (comparateur) : masque formulaire, exemples et bandeau invité. */
+  @Input() embedded = false;
+  /** Codes HS6 présents dans les résultats (pour le badge de concordance du comparateur). */
+  @Output() hs6CodesChange = new EventEmitter<string[]>();
+  /** Fin d'une recherche (succès ou erreur). */
+  @Output() searchFinished = new EventEmitter<void>();
+
   searchTerm: string = '';
   groupedResults: GroupedP4[] | null = null;
   isLoading: boolean = false;
@@ -672,6 +688,13 @@ export class SearchComponent implements OnInit, OnDestroy {
   }
 
   ngOnInit(): void {
+    if (this.fixedZone) {
+      this.endpoint = 'positions10';
+      this.zone = this.fixedZone;
+      this.loadStateForZone();
+      return;
+    }
+
     const mode = this.route.snapshot.data['mode'];
     this.endpoint = mode === 'position10' ? 'positions10' : 'positions6';
 
@@ -704,6 +727,26 @@ export class SearchComponent implements OnInit, OnDestroy {
   searchExample(term: string): void {
     this.searchTerm = term;
     this.search();
+  }
+
+  /** Lance une recherche pilotée par un composant parent (comparateur). */
+  runSearch(term: string): void {
+    this.searchTerm = term;
+    this.search();
+  }
+
+  private setGroupedResults(groups: GroupedP4[] | null): void {
+    this.groupedResults = groups;
+    const hs6 = new Set<string>();
+    for (const g4 of groups || []) {
+      for (const p6 of g4.codes6) {
+        const digits = p6.code.replace(/[^0-9]/g, '');
+        if (digits.length >= 6) {
+          hs6.add(digits.substring(0, 6));
+        }
+      }
+    }
+    this.hs6CodesChange.emit(Array.from(hs6));
   }
 
   private startLoadingStages(): void {
@@ -739,9 +782,9 @@ export class SearchComponent implements OnInit, OnDestroy {
     this.searchService.searchCodes(trimmed, this.endpoint, this.zone).subscribe({
       next: (results: any[]) => {
         if (!results || results.length === 0) {
-          this.groupedResults = [];
+          this.setGroupedResults([]);
           this.stopLoadingStages();
-          this.isLoading = false;
+          this.isLoading = false; this.searchFinished.emit();
           this.saveState([]);
           return;
         }
@@ -754,7 +797,7 @@ export class SearchComponent implements OnInit, OnDestroy {
         if (validResults.length === 0) {
           this.error = 'L\'IA n\'a retourné aucun code valide. Veuillez reformuler votre recherche.';
           this.stopLoadingStages();
-          this.isLoading = false;
+          this.isLoading = false; this.searchFinished.emit();
           return;
         }
 
@@ -837,17 +880,17 @@ export class SearchComponent implements OnInit, OnDestroy {
             this.stopLoadingStages();
             if (valid.length === 0) {
               this.error = 'Le décodage des codes retournés a échoué. Veuillez réessayer.';
-              this.isLoading = false;
+              this.isLoading = false; this.searchFinished.emit();
               return;
             }
-            this.groupedResults = this.buildGrouped(valid);
+            this.setGroupedResults(this.buildGrouped(valid));
             this.saveState(valid);
-            this.isLoading = false;
+            this.isLoading = false; this.searchFinished.emit();
           },
           error: () => {
             this.stopLoadingStages();
             this.error = 'Erreur lors du décodage des résultats. Veuillez réessayer.';
-            this.isLoading = false;
+            this.isLoading = false; this.searchFinished.emit();
           }
         });
       },
@@ -858,7 +901,7 @@ export class SearchComponent implements OnInit, OnDestroy {
         }
         this.errorStatus = typeof err?.status === 'number' ? err.status : null;
         this.error = err.message || 'Une erreur est survenue lors de la recherche.';
-        this.isLoading = false;
+        this.isLoading = false; this.searchFinished.emit();
       }
     });
   }
@@ -879,7 +922,7 @@ export class SearchComponent implements OnInit, OnDestroy {
     this.state.compareMode = true;
     this.state.compareHs6Input = event.hs6;
     this.state.compareResult = null;
-    this.router.navigate(['/recherche/decode-p10']);
+    this.router.navigate(['/recherche/decodage/comparateur/code']);
   }
 
   /** Construit la structure groupée : P4 → P6 → P10, sans doublons. */
@@ -969,6 +1012,12 @@ export class SearchComponent implements OnInit, OnDestroy {
   }
 
   private loadStateForZone(): void {
+    if (this.embedded) {
+      this.searchTerm = this.state.compareSearchTerm;
+      const saved = this.zone === 'EU' ? this.state.searchDecoded_cmp_eu : this.state.searchDecoded_cmp_dz;
+      this.setGroupedResults(saved ? this.buildGrouped(saved) : null);
+      return;
+    }
     if (this.endpoint === 'positions10') {
       if (this.zone === 'EU') {
         this.searchTerm = this.state.searchTerm_p10_eu;
@@ -984,6 +1033,15 @@ export class SearchComponent implements OnInit, OnDestroy {
   }
 
   private saveState(decoded: SearchResultItem[]): void {
+    if (this.embedded) {
+      this.state.compareSearchTerm = this.searchTerm;
+      if (this.zone === 'EU') {
+        this.state.searchDecoded_cmp_eu = decoded;
+      } else {
+        this.state.searchDecoded_cmp_dz = decoded;
+      }
+      return;
+    }
     if (this.endpoint === 'positions10') {
       if (this.zone === 'EU') {
         this.state.searchTerm_p10_eu = this.searchTerm;

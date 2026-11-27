@@ -163,7 +163,7 @@ import { of } from 'rxjs';
               <button class="btn-modal btn-modal-primary" (click)="toggleContactPopup(); closeRenewalModal()">
                 💬 Contacter l'administrateur
               </button>
-              <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="btn-modal btn-modal-secondary" (click)="closeRenewalModal()">
+              <a routerLink="/recherche/decodage/dz/code" class="btn-modal btn-modal-secondary" (click)="closeRenewalModal()">
                 Décodeur &amp; Comparateur (gratuit)
               </a>
             </div>
@@ -174,7 +174,7 @@ import { of } from 'rxjs';
               <a routerLink="/choose-plan" class="btn-modal btn-modal-primary" (click)="closeRenewalModal()">
                 Gérer mon plan
               </a>
-              <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="btn-modal btn-modal-secondary" (click)="closeRenewalModal()">
+              <a routerLink="/recherche/decodage/dz/code" class="btn-modal btn-modal-secondary" (click)="closeRenewalModal()">
                 Décodeur &amp; Comparateur (gratuit)
               </a>
             </div>
@@ -215,8 +215,8 @@ import { of } from 'rxjs';
                 💬 Contacter l'administrateur
               </button>
             }
-            <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="btn-banner btn-banner-free">Décodeur gratuit</a>
-            <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'compare' }" class="btn-banner btn-banner-free">Comparateur DZ ↔ UE</a>
+            <a routerLink="/recherche/decodage/dz/code" class="btn-banner btn-banner-free">Décodeur gratuit</a>
+            <a routerLink="/recherche/decodage/comparateur/code" class="btn-banner btn-banner-free">Comparateur DZ ↔ UE</a>
           </div>
         } @else {
           <p>⚠️ Votre quota de recherche IA est épuisé (ou plan expiré) — le <strong>Décodeur officiel</strong> et le <strong>Comparateur DZ ↔ UE</strong> restent gratuits et illimités.</p>
@@ -224,8 +224,8 @@ import { of } from 'rxjs';
             @if (isOrganizationAccount$ | async) {
               <a routerLink="/choose-plan" class="btn-banner btn-banner-primary">Gérer mon plan</a>
             }
-            <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'decode' }" class="btn-banner btn-banner-free">Décodeur gratuit</a>
-            <a routerLink="/recherche/decode-p10" [queryParams]="{ mode: 'compare' }" class="btn-banner btn-banner-free">Comparateur DZ ↔ UE</a>
+            <a routerLink="/recherche/decodage/dz/code" class="btn-banner btn-banner-free">Décodeur gratuit</a>
+            <a routerLink="/recherche/decodage/comparateur/code" class="btn-banner btn-banner-free">Comparateur DZ ↔ UE</a>
           </div>
         }
       </div>
