@@ -1,8 +1,13 @@
 package com.tarif.search.controller;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tarif.search.client.BackendClient;
 import com.tarif.search.dto.QuotaCheckResponse;
 import com.tarif.search.event.SearchEventPublisher;
+import com.tarif.search.model.ListAnswer;
+import com.tarif.search.model.Position;
+import com.tarif.search.service.NationalLeafResolver;
+import com.tarif.search.service.ai.JsonUtils;
 import com.tarif.search.service.ai.batch.BatchService;
 import com.tarif.search.service.ai.batch.models.BatchResult;
 import com.tarif.search.service.ai.batch.models.BatchStatus;
@@ -12,6 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.lang.Nullable;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -43,15 +49,26 @@ public class BatchSearchController {
     private final BatchService batchService;
     private final BackendClient backendClient;
     private final SearchEventPublisher eventPublisher;
+    private final NationalLeafResolver nationalLeafResolver;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Autowired
     public BatchSearchController(
             BatchService batchService,
             BackendClient backendClient,
-            SearchEventPublisher eventPublisher) {
+            SearchEventPublisher eventPublisher,
+            @Nullable NationalLeafResolver nationalLeafResolver) {
         this.batchService = batchService;
         this.backendClient = backendClient;
         this.eventPublisher = eventPublisher;
+        this.nationalLeafResolver = nationalLeafResolver;
+    }
+
+    public BatchSearchController(
+            BatchService batchService,
+            BackendClient backendClient,
+            SearchEventPublisher eventPublisher) {
+        this(batchService, backendClient, eventPublisher, null);
     }
 
     /**
@@ -90,6 +107,10 @@ public class BatchSearchController {
                 .body(new BatchSubmitResponse(null, "Erreur: Maximum " + maxRequests + " recherches par batch", HttpStatus.BAD_REQUEST.value()));
         }
 
+        String normZone = "EU".equalsIgnoreCase(request.getZone()) ? "EU" : "DZ";
+        String normEndpoint = "positions6".equalsIgnoreCase(request.getEndpoint()) ? "positions6" : "positions10";
+        String targetLevel = "positions6".equals(normEndpoint) ? "POSITIONS6" : "POSITIONS10";
+
         // Convertir les requêtes en format attendu par le service
         List<SearchRequest> searchRequests = new ArrayList<>();
         for (SearchItem item : request.getSearches()) {
@@ -97,6 +118,8 @@ public class BatchSearchController {
                 .customId(item.getCustomId())
                 .searchTerm(item.getSearchTerm())
                 .ragContext(item.getRagContext())
+                .targetLevel(targetLevel)
+                .zone(normZone)
                 .build();
             searchRequests.add(searchRequest);
         }
@@ -211,8 +234,11 @@ public class BatchSearchController {
      */
     @GetMapping("/results/{batchId}")
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<BatchResultsResponse> getBatchResults(@PathVariable String batchId) {
-        log.debug("Demande de résultats pour le batch: {}", batchId);
+    public ResponseEntity<BatchResultsResponse> getBatchResults(
+            @PathVariable String batchId,
+            @RequestParam(required = false, defaultValue = "positions10") String endpoint,
+            @RequestParam(required = false, defaultValue = "DZ") String zone) {
+        log.debug("Demande de résultats pour le batch: {} (endpoint={}, zone={})", batchId, endpoint, zone);
 
         try {
             // Récupérer d'abord le statut pour vérifier que le batch est terminé
@@ -241,6 +267,8 @@ public class BatchSearchController {
             List<BatchResult> results = batchService.getBatchResults(batchId);
 
             if (results != null) {
+                enrichAndNormalizeResults(results, endpoint, zone);
+
                 BatchResultsResponse response = new BatchResultsResponse(
                     batchId,
                     results,
@@ -338,12 +366,42 @@ public class BatchSearchController {
     // DTOs (Data Transfer Objects)
     // ========================================================================================
 
+    private void enrichAndNormalizeResults(List<BatchResult> results, String endpoint, String zone) {
+        if (nationalLeafResolver == null || results == null || results.isEmpty()) {
+            return;
+        }
+        boolean isPos10 = !"positions6".equalsIgnoreCase(endpoint);
+        String normZone = "EU".equalsIgnoreCase(zone) ? "EU" : "DZ";
+
+        for (BatchResult res : results) {
+            if (res == null || !res.isSuccess() || res.getContent() == null || res.getContent().isBlank()) {
+                continue;
+            }
+            try {
+                String cleaned = JsonUtils.cleanJsonString(res.getContent());
+                List<Position> parsed = JsonUtils.conversionReponseIaToList(cleaned);
+                if (parsed == null || parsed.isEmpty()) {
+                    continue;
+                }
+                // Règle de réponse standardisée (identique à la liste en temps réel)
+                List<ListAnswer> normalized = nationalLeafResolver.answerAll(parsed, normZone, isPos10);
+                if (!normalized.isEmpty()) {
+                    res.setContent(objectMapper.writeValueAsString(Map.of("items", normalized)));
+                }
+            } catch (Exception e) {
+                log.debug("Enrichissement batch ignoré pour customId={}: {}", res.getCustomId(), e.getMessage());
+            }
+        }
+    }
+
     /**
      * Requête pour soumettre un batch de recherches.
      */
     @Data
     public static class BatchSearchRequest {
         private List<SearchItem> searches;
+        private String endpoint; // "positions6" ou "positions10"
+        private String zone;     // "DZ" ou "EU"
     }
 
     /**

@@ -159,7 +159,15 @@ public class OllamaLocalBatchProvider implements BatchProvider {
                 String cleaned = JsonUtils.cleanJsonString(raw);
                 positions = JsonUtils.conversionReponseIaToList(cleaned);
             } else {
-                positions = searchService.search(req.getSearchTerm(), defaultLevel);
+                SearchLevel level = (req.getTargetLevel() != null && !req.getTargetLevel().isBlank())
+                        ? parseSearchLevel(req.getTargetLevel())
+                        : defaultLevel;
+                String zone = (req.getZone() != null && !req.getZone().isBlank())
+                        ? req.getZone().trim().toUpperCase()
+                        : null;
+                positions = (zone == null || "DZ".equals(zone))
+                        ? searchService.search(req.getSearchTerm(), level)
+                        : searchService.search(req.getSearchTerm(), level, zone);
             }
 
             if (positions == null) {

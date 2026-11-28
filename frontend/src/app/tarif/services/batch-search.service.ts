@@ -2,6 +2,7 @@ import { Injectable } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Observable, throwError, interval } from 'rxjs';
 import { catchError, map, switchMap, takeWhile, startWith } from 'rxjs/operators';
+import { TariffSearchEndpoint, TariffZone } from './search-state.service';
 
 // Modèles TypeScript pour les batches
 export interface SearchItem {
@@ -12,6 +13,8 @@ export interface SearchItem {
 
 export interface BatchSearchRequest {
   searches: SearchItem[];
+  endpoint?: TariffSearchEndpoint;
+  zone?: TariffZone;
 }
 
 export interface BatchSubmitResponse {
@@ -68,8 +71,12 @@ export class BatchSearchService {
    * @param searches Liste des recherches à traiter
    * @returns Observable avec l'ID du batch créé
    */
-  submitBatch(searches: SearchItem[]): Observable<BatchSubmitResponse> {
-    const request: BatchSearchRequest = { searches };
+  submitBatch(
+    searches: SearchItem[],
+    endpoint: TariffSearchEndpoint = 'positions10',
+    zone: TariffZone = 'DZ'
+  ): Observable<BatchSubmitResponse> {
+    const request: BatchSearchRequest = { searches, endpoint, zone };
 
     return this.http.post<BatchSubmitResponse>(`${this.apiUrl}/submit`, request).pipe(
       catchError(this.handleError)
@@ -92,8 +99,14 @@ export class BatchSearchService {
    * @param batchId L'ID du batch
    * @returns Observable avec les résultats du batch
    */
-  getBatchResults(batchId: string): Observable<BatchResultsResponse> {
-    return this.http.get<BatchResultsResponse>(`${this.apiUrl}/results/${batchId}`).pipe(
+  getBatchResults(
+    batchId: string,
+    endpoint: TariffSearchEndpoint = 'positions10',
+    zone: TariffZone = 'DZ'
+  ): Observable<BatchResultsResponse> {
+    return this.http.get<BatchResultsResponse>(`${this.apiUrl}/results/${batchId}`, {
+      params: { endpoint, zone }
+    }).pipe(
       catchError(this.handleError)
     );
   }

@@ -79,15 +79,23 @@ public class OllamaService implements AiProvider {
 
     @Override
     public String demanderAiAide(String titre, String question, boolean withJustification, String niveau) {
+        String systemMessage = AiPrompts.getSystemMessage(withJustification, niveau);
+        int maxTokens = AiPrompts.getMaxTokensForLevel(withJustification);
+        return executeChat(systemMessage, question, maxTokens);
+    }
+
+    @Override
+    public String completeJson(String titre, String systemPrompt, String userPrompt, int maxTokens, boolean allowFastModel) {
+        return executeChat(systemPrompt, userPrompt, maxTokens);
+    }
+
+    private String executeChat(String systemMessage, String userMessage, int maxTokens) {
 
         HttpHeaders httpHeaders = new HttpHeaders();
         httpHeaders.add("Content-Type", "application/json");
         if (!apiKey.isEmpty()) {
             httpHeaders.setBearerAuth(apiKey);
         }
-
-        String systemMessage = AiPrompts.getSystemMessage(withJustification, niveau);
-        int maxTokens = AiPrompts.getMaxTokensForLevel(withJustification);
 
         Map<String, Object> options = new HashMap<>();
         options.put("temperature", 0.0);
@@ -98,7 +106,7 @@ public class OllamaService implements AiProvider {
         requestBody.put("model", model);
         requestBody.put("messages", List.of(
                 Map.of("role", "system", "content", systemMessage),
-                Map.of("role", "user", "content", question)
+                Map.of("role", "user", "content", userMessage)
         ));
         requestBody.put("stream", false);
         requestBody.put("keep_alive", keepAlive);

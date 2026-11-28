@@ -12,6 +12,16 @@
       <div class="card">
         <h2>📤 Soumettre un nouveau batch</h2>
 
+        <div class="mode-toggle-bar" style="display:flex;align-items:center;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
+          <span style="font-size:0.84rem;color:#94A3B8;font-weight:600;">Mode :</span>
+          <button type="button" class="btn btn-sm" [class.btn-primary]="searchEndpoint === 'positions10'" [class.btn-secondary]="searchEndpoint !== 'positions10'" (click)="setSearchEndpoint('positions10')">
+            {{ currentZone === 'EU' ? 'NC8 (UE · 8 chiffres)' : 'P10 (DZ · 10 chiffres)' }}
+          </button>
+          <button type="button" class="btn btn-sm" [class.btn-primary]="searchEndpoint === 'positions6'" [class.btn-secondary]="searchEndpoint !== 'positions6'" (click)="setSearchEndpoint('positions6')">
+            HS-06 (6 chiffres)
+          </button>
+        </div>
+
         <!-- Option 1 : Saisie manuelle -->
         <div class="input-section">
           <h3>Option 1 : Saisie manuelle</h3>
@@ -133,13 +143,6 @@
             >
               ❌ Annuler
             </button>
-            <button
-              *ngIf="selectedBatch.results"
-              (click)="downloadResultsAsCsv(selectedBatch)"
-              class="btn btn-sm btn-success"
-            >
-              📥 Télécharger CSV
-            </button>
           </div>
         </div>
 
@@ -147,6 +150,10 @@
           <div class="metadata-item">
             <strong>ID:</strong>
             <code>{{ selectedBatch.batchId }}</code>
+          </div>
+          <div class="metadata-item">
+            <strong>Type:</strong>
+            <span>{{ getBatchModeBadge(selectedBatch) }}</span>
           </div>
           <div class="metadata-item">
             <strong>Soumis le:</strong>
@@ -181,45 +188,18 @@
               <span class="summary-label">Erreurs:</span>
               <span class="summary-value">{{ selectedBatch.results.errorCount }}</span>
             </div>
-          </div>
-
-          <div class="results-list">
-            <div *ngFor="let result of selectedBatch.results.results" class="result-item">
-              <div class="result-header">
-                <div class="result-info">
-                  <span class="result-search-term" *ngIf="selectedBatch.searchTermsMap?.get(result.customId) as searchTerm">
-                    🔍 {{ searchTerm }}
-                  </span>
-                  <span class="result-id">{{ result.customId }}</span>
-                </div>
-                <span
-                  class="result-status"
-                  [class.status-success]="result.resultType === 'succeeded'"
-                  [class.status-error]="result.resultType === 'errored'"
-                >
-                  {{ result.resultType === 'succeeded' ? '✅ Succès' : '❌ Erreur' }}
-                </span>
-              </div>
-
-              <div *ngIf="result.resultType === 'succeeded' && result.content" class="result-content">
-                <div *ngFor="let code of parseResultContent(result.content)" class="hs-code">
-                  <div class="code-value">
-                    <strong>Code HS:</strong> {{ code.code }}
-                  </div>
-                  <div *ngIf="code.justification" class="code-justification">
-                    <strong>Justification:</strong> {{ code.justification }}
-                  </div>
-                </div>
-                <div class="result-tokens">
-                  <small>📊 Tokens: {{ result.inputTokens }} entrée / {{ result.outputTokens }} sortie</small>
-                </div>
-              </div>
-
-              <div *ngIf="result.resultType === 'errored'" class="result-error">
-                <strong>Erreur:</strong> {{ result.errorMessage }}
-              </div>
+            <div class="summary-item">
+              <span class="summary-label">Tokens:</span>
+              <span class="summary-value">{{ getTokenTotals(selectedBatch).input }} entrée / {{ getTokenTotals(selectedBatch).output }} sortie</span>
             </div>
           </div>
+
+          <app-list-answers-panel
+            [rows]="selectedBatch.rows || []"
+            [mode]="selectedBatch.endpoint || 'positions10'"
+            [zone]="selectedBatch.zone || 'DZ'"
+            [baseFileName]="'batch-' + selectedBatch.batchId">
+          </app-list-answers-panel>
         </div>
 
         <!-- Message si pas encore de résultats -->

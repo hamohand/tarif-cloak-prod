@@ -77,8 +77,8 @@ powershell -ExecutionPolicy Bypass -File install-client\documentation\construire
 - **Recherche Position10** : descente jusqu'au niveau sous-position avec titres hiérarchiques (15 crédits)
 - **Décodage inverse HS** : à partir d'un code 2, 4 ou 6 chiffres, retourne la hiérarchie section → chapitre → position6 (2 crédits)
 - **Décodage inverse P10** : à partir d'un code 2, 4, 6 ou 10 chiffres, retourne la hiérarchie complète avec titres (5 crédits)
-- **Recherche par liste** : traitement simultané de plusieurs produits
-- **Recherche par lots** : jusqu'à 1 000 articles en traitement asynchrone (API batch OpenAI / Anthropic)
+- **Recherche par liste & par lots (batch)** : modes **P10 (DZ) / NC8 (UE)** et **HS-06**, réponses standardisées communes aux deux modes (code retenu ou SH6 / position 4 « À préciser » si aucune justification ne privilégie une sous-position), tableau commun, fichier n° 1 TSV et fichier n° 2 « Développer les codes à préciser » via `POST /api/decode-p10/batch` (gratuit, sans crédit IA) ; jusqu'à 1 000 articles en cloud / 300 en mode local Ollama
+- **Comparer avec les codes voisins** (recherche par produit, comptes connectés, `CREDITS_COMPARE` = 5 en cloud / 1 en barème local) : contre-vérification IA à la demande en mode hybride sur 2 temps (`POST /api/recherche/comparer`, cache Redis 24 h) — Temps 1 sur modèle rapide (proposition ≤ 3 codes SH6 concurrents vérifiés en base), Temps 2 sur modèle principal (comparaison adossée aux libellés, notes légales et RGI), sans remplacement automatique (`À vérifier` si un voisin est aussi ou plus plausible), avec actions « Décoder » et « Relancer avec cette précision »
 - **Organisations et collaborateurs** : chaque organisation invite ses collaborateurs (un collaborateur appartient à une seule organisation), suivi de l'utilisation par organisation
 - **Plans tarifaires** : essai gratuit, plans mensuels avec quotas en crédits, paiement Chargily Pay (DZD)
 - **Facturation** : factures, historique, alertes de quota

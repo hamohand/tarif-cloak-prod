@@ -2,6 +2,9 @@ import { Component, OnInit, OnDestroy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { EditionService } from '../../core/services/edition.service';
+import { SearchStateService, TariffSearchEndpoint, TariffZone } from '../services/search-state.service';
+import { ListAnswerRow, buildListAnswerRow } from '../shared/list-answer';
+import { ListAnswersPanelComponent } from '../shared/list-answers-panel.component';
 import {
   BatchSearchService,
   SearchItem,
@@ -14,8 +17,11 @@ import * as XLSX from 'xlsx';
 interface BatchInfo {
   batchId: string;
   submittedAt: Date;
+  endpoint?: TariffSearchEndpoint;
+  zone?: TariffZone;
   status?: BatchStatusResponse;
   results?: BatchResultsResponse;
+  rows?: ListAnswerRow[];
   error?: string;
   searchTermsMap?: Map<string, string>; // customId -> searchTerm
 }
@@ -23,7 +29,7 @@ interface BatchInfo {
 @Component({
   selector: 'app-batch-search',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, ListAnswersPanelComponent],
   templateUrl: './batch-search.component.html',
   styleUrls: ['./batch-search.component.css']
 })
@@ -49,6 +55,9 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
   private pollingSubscriptions: Map<string, Subscription> = new Map();
   private parsedContentCache: Map<string, any[]> = new Map();
   private editionService = inject(EditionService);
+  public state = inject(SearchStateService);
+  private zoneSub?: Subscription;
+  currentZone: TariffZone = this.state.zone;
 
   get isLocalMode(): boolean {
     return this.editionService.isLocalMode();
@@ -58,9 +67,36 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
     return this.isLocalMode ? 300 : 1000;
   }
 
+  get searchEndpoint(): TariffSearchEndpoint {
+    return this.state.batchSearchEndpoint;
+  }
+
+  setSearchEndpoint(endpoint: TariffSearchEndpoint): void {
+    if (this.isSubmitting) return;
+    this.state.batchSearchEndpoint = endpoint;
+  }
+
+  getBatchModeBadge(batch: BatchInfo | null | undefined): string {
+    const ep = batch?.endpoint || 'positions10';
+    const zn = batch?.zone || 'DZ';
+    if (ep === 'positions10') {
+      return zn === 'EU' ? 'NC8 · UE' : 'P10 · DZ';
+    }
+    return 'HS-06';
+  }
+
+  getTokenTotals(batch: BatchInfo | null): { input: number; output: number } {
+    const list = batch?.results?.results || [];
+    return {
+      input: list.reduce((sum, r) => sum + (r.inputTokens || 0), 0),
+      output: list.reduce((sum, r) => sum + (r.outputTokens || 0), 0)
+    };
+  }
+
   constructor(private batchSearchService: BatchSearchService) {}
 
   ngOnInit(): void {
+    this.zoneSub = this.state.selectedZone$.subscribe(z => { this.currentZone = z; });
     // Charger les batches depuis localStorage si disponible
     this.loadBatchesFromStorage();
 
@@ -74,6 +110,7 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.zoneSub?.unsubscribe();
     // Nettoyer toutes les subscriptions de polling
     this.pollingSubscriptions.forEach(sub => sub.unsubscribe());
     this.pollingSubscriptions.clear();
@@ -159,6 +196,9 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
       return;
     }
 
+    const endpoint: TariffSearchEndpoint = this.searchEndpoint;
+    const zone: TariffZone = this.currentZone;
+
     // Créer les items de recherche et le mapping customId -> searchTerm
     const searchTermsMap = new Map<string, string>();
     const searches: SearchItem[] = searchTerms.map((term, index) => {
@@ -167,14 +207,14 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
       return {
         customId: customId,
         searchTerm: term,
-        ragContext: this.buildDefaultRagContext() // RAG simplifié pour l'exemple
+        ragContext: this.buildDefaultRagContext(endpoint, zone)
       };
     });
 
     // Soumettre le batch
     this.isSubmitting = true;
 
-    this.batchSearchService.submitBatch(searches).subscribe({
+    this.batchSearchService.submitBatch(searches, endpoint, zone).subscribe({
       next: (response) => {
         console.log('Batch soumis avec succès:', response);
 
@@ -182,6 +222,8 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
         const batchInfo: BatchInfo = {
           batchId: response.batchId,
           submittedAt: new Date(),
+          endpoint,
+          zone,
           searchTermsMap: searchTermsMap
         };
 
@@ -224,12 +266,16 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
    */
   loadBatchResults(batchId: string): void {
     this.isLoadingResults = true;
+    const existing = this.batches.find(b => b.batchId === batchId);
+    const endpoint: TariffSearchEndpoint = existing?.endpoint || 'positions10';
+    const zone: TariffZone = existing?.zone || 'DZ';
 
-    this.batchSearchService.getBatchResults(batchId).subscribe({
+    this.batchSearchService.getBatchResults(batchId, endpoint, zone).subscribe({
       next: (results) => {
         const batch = this.batches.find(b => b.batchId === batchId);
         if (batch) {
           batch.results = results;
+          batch.rows = this.buildRows(batch, results);
           this.saveBatchesToStorage();
         }
         this.isLoadingResults = false;
@@ -243,6 +289,28 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
         this.isLoadingResults = false;
       }
     });
+  }
+
+  private buildRows(batch: BatchInfo, results: BatchResultsResponse): ListAnswerRow[] {
+    const mode: TariffSearchEndpoint = batch.endpoint || 'positions10';
+    const zone: TariffZone = batch.zone || 'DZ';
+    const list = Array.isArray(results?.results) ? results.results : [];
+    const order = (customId: string, fallback: number): number => {
+      const m = /-(\d+)$/.exec(customId || '');
+      return m ? Number(m[1]) : fallback;
+    };
+    return list
+      .map((r, i) => ({ r, pos: order(r.customId, i) }))
+      .sort((a, b) => a.pos - b.pos)
+      .map(({ r, pos }) => {
+        const article = batch.searchTermsMap?.get(r.customId) || r.customId;
+        if (r.resultType !== 'succeeded') {
+          return buildListAnswerRow(pos + 1, article, null, mode, zone,
+            r.errorMessage || r.errorType || 'Erreur lors du traitement de cet article.');
+        }
+        const parsed = r.content ? this.parseResultContent(r.content) : [];
+        return buildListAnswerRow(pos + 1, article, parsed, mode, zone);
+      });
   }
 
   /**
@@ -367,6 +435,8 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
       const batchesToSave = this.batches.map(b => ({
         batchId: b.batchId,
         submittedAt: b.submittedAt,
+        endpoint: b.endpoint || 'positions10',
+        zone: b.zone || 'DZ',
         status: b.status,
         // Convertir Map en objet pour la sérialisation JSON
         searchTermsMap: b.searchTermsMap ? Object.fromEntries(b.searchTermsMap) : undefined
@@ -439,7 +509,12 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
    * Construit un contexte RAG par défaut simplifié.
    * En production, vous devriez récupérer le vrai RAG depuis le backend.
    */
-  private buildDefaultRagContext(): string {
+  private buildDefaultRagContext(endpoint: TariffSearchEndpoint, zone: TariffZone): string {
+    if (endpoint === 'positions10') {
+      return zone === 'EU'
+        ? 'RAG pour la recherche des : POSITIONS10 (NC8 UE)\n\n'
+        : 'RAG pour la recherche des : POSITIONS10 (P10 DZ)\n\n';
+    }
     return 'RAG pour la recherche des : POSITIONS6\n\n';
   }
 

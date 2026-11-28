@@ -413,6 +413,8 @@ public class InvoiceService {
             case "/recherche/chapitres" -> "Recherche par chapitres";
             case "/recherche/positions4" -> "Recherche par positions (4 chiffres)";
             case "/recherche/positions6" -> "Recherche par positions (6 chiffres)";
+            case "/recherche/positions10" -> "Recherche par positions (10 chiffres)";
+            case "/recherche/comparer" -> "Comparaison avec les codes voisins";
             default -> "Requête API: " + endpoint;
         };
     }

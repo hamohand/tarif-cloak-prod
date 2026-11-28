@@ -208,6 +208,7 @@ credits:
   positions10: ${CREDITS_POSITIONS10:15}   # Recherche Position10 (avec IA)
   positions6:  ${CREDITS_POSITIONS6:10}    # Recherche HS-code Position6 (avec IA)
   positions4:  ${CREDITS_POSITIONS4:10}    # Recherche Position4 (avec IA)
+  compare:     ${CREDITS_COMPARE:5}        # Comparaison avec les codes voisins (avec IA)
   decode-p10:  ${CREDITS_DECODE_P10:5}     # Décodage inverse P10 (sans IA)
   decode:      ${CREDITS_DECODE:2}         # Décodage inverse HS (sans IA)
   batch-item:  ${CREDITS_BATCH_ITEM:5}     # Batch par article (avec IA)
@@ -377,6 +378,7 @@ credits:
   positions10: ${CREDITS_POSITIONS10:2}
   positions6:  ${CREDITS_POSITIONS6:2}
   positions4:  ${CREDITS_POSITIONS4:2}
+  compare:     ${CREDITS_COMPARE:1}
   decode-p10:  ${CREDITS_DECODE_P10:0}
   decode:      ${CREDITS_DECODE:0}
   batch-item:  ${CREDITS_BATCH_ITEM:1}

@@ -1,8 +1,9 @@
 import { Injectable } from '@angular/core';
 import { BehaviorSubject } from 'rxjs';
-import { DecodeResult, Hs6ComparisonResult } from './search.service';
+import { DecodeResult, Hs6ComparisonResult, NeighborComparisonResponse } from './search.service';
 
 export type TariffZone = 'DZ' | 'EU';
+export type TariffSearchEndpoint = 'positions6' | 'positions10';
 
 export interface SearchResultItem {
   decoded: DecodeResult;
@@ -21,14 +22,21 @@ export class SearchStateService {
   searchTerm_hs: string = '';
   searchResults_hs: any[] | null = null;
   searchDecoded_hs: SearchResultItem[] | null = null;
+  comparison_hs: NeighborComparisonResponse | null = null;
 
   // SearchComponent — positions10 / NC8 par zone
   searchTerm_p10: string = '';
   searchResults_p10: any[] | null = null;
   searchDecoded_p10: SearchResultItem[] | null = null;
+  comparison_p10: NeighborComparisonResponse | null = null;
 
   searchTerm_p10_eu: string = '';
   searchDecoded_p10_eu: SearchResultItem[] | null = null;
+  comparison_p10_eu: NeighborComparisonResponse | null = null;
+
+  // Recherche par liste & Batch — type de recherche ('positions10' = P10 DZ / NC8 UE, 'positions6' = HS-06)
+  listSearchEndpoint: TariffSearchEndpoint = 'positions10';
+  batchSearchEndpoint: TariffSearchEndpoint = 'positions10';
 
   // DecodeComponent
   decodeInput: string = '';

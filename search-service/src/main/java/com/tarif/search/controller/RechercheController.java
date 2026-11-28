@@ -1,18 +1,23 @@
 package com.tarif.search.controller;
 
 import com.tarif.search.client.BackendClient;
+import com.tarif.search.dto.NeighborComparisonRequest;
+import com.tarif.search.dto.NeighborComparisonResponse;
 import com.tarif.search.dto.QuotaCheckResponse;
 import com.tarif.search.event.SearchEventPublisher;
+import com.tarif.search.model.ListAnswer;
 import com.tarif.search.model.Position;
 import com.tarif.search.model.UsageInfo;
+import com.tarif.search.service.ComparisonService;
 import com.tarif.search.service.GuestTrialService;
+import com.tarif.search.service.NationalLeafResolver;
 import com.tarif.search.service.SearchService;
 import com.tarif.search.service.SearchService.SearchLevel;
 import com.tarif.search.service.ai.AiService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -26,7 +31,6 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/recherche")
-@RequiredArgsConstructor
 @Slf4j
 public class RechercheController {
 
@@ -37,6 +41,35 @@ public class RechercheController {
     private final BackendClient backendClient;
     private final SearchEventPublisher eventPublisher;
     private final GuestTrialService guestTrialService;
+    private final NationalLeafResolver nationalLeafResolver;
+    private final ComparisonService comparisonService;
+
+    @Autowired
+    public RechercheController(
+            SearchService searchService,
+            AiService aiService,
+            BackendClient backendClient,
+            SearchEventPublisher eventPublisher,
+            GuestTrialService guestTrialService,
+            NationalLeafResolver nationalLeafResolver,
+            ComparisonService comparisonService) {
+        this.searchService = searchService;
+        this.aiService = aiService;
+        this.backendClient = backendClient;
+        this.eventPublisher = eventPublisher;
+        this.guestTrialService = guestTrialService;
+        this.nationalLeafResolver = nationalLeafResolver;
+        this.comparisonService = comparisonService;
+    }
+
+    public RechercheController(
+            SearchService searchService,
+            AiService aiService,
+            BackendClient backendClient,
+            SearchEventPublisher eventPublisher,
+            GuestTrialService guestTrialService) {
+        this(searchService, aiService, backendClient, eventPublisher, guestTrialService, null, null);
+    }
 
     @GetMapping(value = "/sections", produces = "application/json")
     public List<Position> reponseSections(
@@ -69,23 +102,103 @@ public class RechercheController {
     public List<Position> reponsePositions6(
             @RequestParam String termeRecherche,
             @RequestParam(required = false, defaultValue = "DZ") String zone,
+            @RequestParam(required = false) String format,
             HttpServletRequest request,
             HttpServletResponse response) {
-        return executeSearch(termeRecherche, SearchLevel.POSITIONS6, zone, "/recherche/positions6", request, response);
+        List<Position> result = executeSearch(termeRecherche, SearchLevel.POSITIONS6, zone, "/recherche/positions6", request, response);
+        return toListFormatIfRequested(result, format, zone, false, termeRecherche);
+    }
+
+    public List<Position> reponsePositions6(
+            String termeRecherche,
+            String zone,
+            HttpServletRequest request,
+            HttpServletResponse response) {
+        return reponsePositions6(termeRecherche, zone, null, request, response);
     }
 
     @GetMapping(value = {"/positions10", "/positions-nationales"}, produces = "application/json")
     public List<Position> reponsePositions10(
             @RequestParam String termeRecherche,
             @RequestParam(required = false, defaultValue = "DZ") String zone,
+            @RequestParam(required = false) String format,
             HttpServletRequest request,
             HttpServletResponse response) {
-        return executeSearch(termeRecherche, SearchLevel.POSITIONS10, zone, "/recherche/positions10", request, response);
+        List<Position> result = executeSearch(termeRecherche, SearchLevel.POSITIONS10, zone, "/recherche/positions10", request, response);
+        return toListFormatIfRequested(result, format, zone, true, termeRecherche);
+    }
+
+    private List<Position> toListFormatIfRequested(List<Position> result, String format, String zone,
+                                                   boolean national, String termeRecherche) {
+        if (!"liste".equalsIgnoreCase(format) || nationalLeafResolver == null || result == null || result.isEmpty()) {
+            return result;
+        }
+        try {
+            List<ListAnswer> answers = nationalLeafResolver.answerAll(result, zone, national);
+            return answers.isEmpty() ? result : new ArrayList<>(answers);
+        } catch (Exception e) {
+            log.warn("Format liste ignoré pour '{}': {}", termeRecherche, e.getMessage());
+            return result;
+        }
     }
 
     @GetMapping(value = "/guest-quota", produces = "application/json")
     public ResponseEntity<GuestTrialService.TrialStatus> getGuestQuota(HttpServletRequest request) {
         return ResponseEntity.ok(guestTrialService.peekStatus(extractClientIp(request)));
+    }
+
+    /**
+     * Contre-vérification comparative (« Comparer avec les codes voisins »).
+     * Réservée aux comptes connectés, facturée selon {@code credits.compare}.
+     */
+    @PostMapping(value = "/comparer", consumes = "application/json", produces = "application/json")
+    public NeighborComparisonResponse comparerCodesVoisins(
+            @RequestBody NeighborComparisonRequest body,
+            HttpServletRequest request) {
+        String currentUserId = getCurrentUserId();
+        String authHeader = getAuthorizationHeader();
+        if (currentUserId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
+                    "Créez un compte gratuit ou connectez-vous pour comparer avec les codes voisins.");
+        }
+        if (body == null || body.getTermeRecherche() == null || body.getTermeRecherche().isBlank()
+                || body.getCodesRetenus() == null || body.getCodesRetenus().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "La désignation et au moins un code retenu sont requis pour la comparaison.");
+        }
+        if (comparisonService == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Service de comparaison temporairement indisponible.");
+        }
+
+        String terme = body.getTermeRecherche().trim();
+        String zone = (body.getZone() == null || body.getZone().isBlank()) ? "DZ" : body.getZone().trim();
+        String clientIp = extractClientIp(request);
+        log.info("Requête /recherche/comparer pour '{}' (zone: {}, {} code(s) retenu(s))",
+                terme, zone, body.getCodesRetenus().size());
+
+        boolean executed = false;
+        QuotaCheckResponse quotaCheck = null;
+        try {
+            quotaCheck = checkQuota("/recherche/comparer");
+            NeighborComparisonResponse result = comparisonService.compare(terme, zone, body.getCodesRetenus());
+            executed = true;
+            return result;
+        } catch (QuotaExceededException e) {
+            log.warn("Quota dépassé sur /recherche/comparer : {}", e.getMessage());
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, e.getMessage());
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("Erreur lors de la comparaison avec les codes voisins : {}", e.getMessage(), e);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "Erreur lors de l'analyse comparative. Veuillez réessayer.");
+        } finally {
+            if (executed) {
+                publishSearchEvent("/recherche/comparer", terme, quotaCheck, currentUserId, clientIp, authHeader);
+            }
+            aiService.clearCurrentUsage();
+        }
     }
 
     private List<Position> executeSearch(

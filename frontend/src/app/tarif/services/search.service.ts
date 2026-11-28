@@ -54,6 +54,44 @@ export interface GuestQuotaStatus {
   reason?: string | null;
 }
 
+export type DecodeBatchRef = 'HS6' | 'DZ' | 'EU' | 'COMPARE';
+
+export interface DecodeBatchItem {
+  input: string;
+  result: DecodeResult | null;
+  comparison: Hs6ComparisonResult | null;
+  error: string | null;
+}
+
+export interface RetainedCodeSummary {
+  code: string;
+  formattedCode: string;
+  description: string;
+  plusSolide: boolean;
+}
+
+export interface NeighborAlternative {
+  code: string;
+  formattedCode: string;
+  description: string;
+  verdict: 'ECARTE' | 'AUSSI_PLAUSIBLE' | 'PLUS_PLAUSIBLE';
+  raison: string;
+  source: string;
+  question: string | null;
+  precisionSuggestion: string | null;
+}
+
+export interface NeighborComparisonResponse {
+  termeRecherche: string;
+  zone: string;
+  statut: 'CONFIRME' | 'A_VERIFIER';
+  synthese: string;
+  codeRetenuPlusSolide: string | null;
+  codesRetenus: RetainedCodeSummary[];
+  alternatives: NeighborAlternative[];
+  message: string | null;
+}
+
 export class ApiSearchError extends Error {
   constructor(message: string, public readonly status: number) {
     super(message);
@@ -179,13 +217,25 @@ export class SearchService {
     return req$;
   }
 
+  decodeBatch(ref: DecodeBatchRef, codes: string[]): Observable<DecodeBatchItem[]> {
+    return this.http.post<DecodeBatchItem[]>(`${this.decodeP10ApiUrl}/batch`, { ref, codes }).pipe(
+      map(items => (Array.isArray(items) ? items : [])),
+      catchError(err => this.handleError(err))
+    );
+  }
+
   searchCodes(
     searchTerm: string,
     endpoint: 'positions6' | 'positions10' = 'positions6',
-    zone: string = 'DZ'
+    zone: string = 'DZ',
+    listFormat: boolean = false
   ): Observable<any[]> {
+    const params: Record<string, string> = { termeRecherche: searchTerm, zone };
+    if (listFormat) {
+      params['format'] = 'liste';
+    }
     return this.http.get<any[]>(`${this.apiUrl}/${endpoint}`, {
-      params: { termeRecherche: searchTerm, zone },
+      params,
       observe: 'response'
     }).pipe(
       tap((resp: HttpResponse<any[]>) => {
@@ -212,6 +262,23 @@ export class SearchService {
         }
         return body;
       }),
+      catchError(err => this.handleError(err))
+    );
+  }
+
+  /**
+   * Contre-vérification comparative (« Comparer avec les codes voisins », comptes connectés).
+   */
+  compareNeighbors(
+    termeRecherche: string,
+    zone: string,
+    codesRetenus: string[]
+  ): Observable<NeighborComparisonResponse> {
+    return this.http.post<NeighborComparisonResponse>(`${this.apiUrl}/comparer`, {
+      termeRecherche,
+      zone,
+      codesRetenus
+    }).pipe(
       catchError(err => this.handleError(err))
     );
   }
