@@ -5,6 +5,7 @@ import {Article} from "../shared/model/articles";
 import {SearchService} from "../services/search.service";
 import {SearchStateService, TariffSearchEndpoint, TariffZone} from "../services/search-state.service";
 import {environment} from "../../../environments/environment";
+import {formatNationalCode} from "../shared/national-code-format";
 import * as Papa from "papaparse";
 import {
     Subscription,
@@ -307,12 +308,18 @@ export class SearchListLotsComponent implements OnInit, OnDestroy {
         if (!article.article || !article.article.trim()) {
             return of([{code: article.code || '', description: article.description || ''}]).pipe(delay(0));
         }
-        return this.searchService.searchCodes(article.article, endpoint, zone).pipe(
+        // feuillesNationales=true : en P10 / NC8, le serveur résout les codes 4 / 6 chiffres en
+        // sous-positions nationales complètes (même résultat que la recherche d'un seul produit).
+        const isNational = endpoint === 'positions10';
+        return this.searchService.searchCodes(article.article, endpoint, zone, isNational).pipe(
             map((results: any[]) => {
                 if (Array.isArray(results) && results.length > 0) {
                     const valid = results
                         .filter(r => r.code && r.code.trim() !== '')
-                        .map(r => ({code: r.code as string, description: (r.description || '') as string}));
+                        .map(r => ({
+                            code: (isNational ? formatNationalCode(r.code) : r.code) as string,
+                            description: (r.description || '') as string
+                        }));
                     if (valid.length > 0) return valid;
                 }
                 return [{code: article.code || '', description: article.description || ''}];

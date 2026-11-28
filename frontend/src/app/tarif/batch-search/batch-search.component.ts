@@ -13,6 +13,7 @@ import {
 import { SearchStateService, TariffSearchEndpoint, TariffZone } from '../services/search-state.service';
 import { AuthService } from '../../core/services/auth.service';
 import { NotificationService } from '../../core/services/notification.service';
+import { formatNationalCode } from '../shared/national-code-format';
 import { Subscription } from 'rxjs';
 import * as XLSX from 'xlsx';
 
@@ -418,7 +419,7 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
 
     this.batchSearchService.getBatchResults(batchId, endpoint, zone).subscribe({
       next: (results) => {
-        const hydrated = this.hydrateResults(results);
+        const hydrated = this.hydrateResults(results, endpoint);
         const batch = this.batches.find(b => b.batchId === batchId);
         if (batch) {
           batch.results = hydrated;
@@ -448,15 +449,22 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
 
   /**
    * Pré-parse une seule fois le contenu JSON des résultats pour l'affichage et l'export CSV.
+   * En P10 / NC8, les codes nationaux complets sont présentés en notation officielle (1206.00.10.00).
    */
-  private hydrateResults(results: BatchResultsResponse): BatchResultsResponse {
+  private hydrateResults(results: BatchResultsResponse, endpoint: TariffSearchEndpoint = 'positions6'): BatchResultsResponse {
     if (results && Array.isArray(results.results)) {
-      results.results = results.results.map(r => ({
-        ...r,
-        parsedCodes: r.resultType === 'succeeded' && r.content
+      const isNational = endpoint === 'positions10';
+      results.results = results.results.map(r => {
+        const codes = r.resultType === 'succeeded' && r.content
           ? this.parseResultContent(r.content)
-          : []
-      }));
+          : [];
+        return {
+          ...r,
+          parsedCodes: isNational
+            ? codes.map(c => ({ ...c, code: formatNationalCode(c.code) }))
+            : codes
+        };
+      });
     }
     return results;
   }

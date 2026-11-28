@@ -6,13 +6,14 @@ import com.tarif.search.event.SearchEventPublisher;
 import com.tarif.search.model.Position;
 import com.tarif.search.model.UsageInfo;
 import com.tarif.search.service.GuestTrialService;
+import com.tarif.search.service.NationalLeafResolver;
 import com.tarif.search.service.SearchService;
 import com.tarif.search.service.SearchService.SearchLevel;
 import com.tarif.search.service.ai.AiService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -26,7 +27,6 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/recherche")
-@RequiredArgsConstructor
 @Slf4j
 public class RechercheController {
 
@@ -37,6 +37,32 @@ public class RechercheController {
     private final BackendClient backendClient;
     private final SearchEventPublisher eventPublisher;
     private final GuestTrialService guestTrialService;
+    private final NationalLeafResolver nationalLeafResolver;
+
+    @Autowired
+    public RechercheController(
+            SearchService searchService,
+            AiService aiService,
+            BackendClient backendClient,
+            SearchEventPublisher eventPublisher,
+            GuestTrialService guestTrialService,
+            NationalLeafResolver nationalLeafResolver) {
+        this.searchService = searchService;
+        this.aiService = aiService;
+        this.backendClient = backendClient;
+        this.eventPublisher = eventPublisher;
+        this.guestTrialService = guestTrialService;
+        this.nationalLeafResolver = nationalLeafResolver;
+    }
+
+    public RechercheController(
+            SearchService searchService,
+            AiService aiService,
+            BackendClient backendClient,
+            SearchEventPublisher eventPublisher,
+            GuestTrialService guestTrialService) {
+        this(searchService, aiService, backendClient, eventPublisher, guestTrialService, null);
+    }
 
     @GetMapping(value = "/sections", produces = "application/json")
     public List<Position> reponseSections(
@@ -78,9 +104,22 @@ public class RechercheController {
     public List<Position> reponsePositions10(
             @RequestParam String termeRecherche,
             @RequestParam(required = false, defaultValue = "DZ") String zone,
+            @RequestParam(required = false, defaultValue = "false") boolean feuillesNationales,
             HttpServletRequest request,
             HttpServletResponse response) {
-        return executeSearch(termeRecherche, SearchLevel.POSITIONS10, zone, "/recherche/positions10", request, response);
+        List<Position> result = executeSearch(termeRecherche, SearchLevel.POSITIONS10, zone, "/recherche/positions10", request, response);
+        if (!feuillesNationales || nationalLeafResolver == null || result == null || result.isEmpty()) {
+            return result;
+        }
+        // Recherche par listes : les codes 4 / 6 chiffres sont résolus en sous-positions nationales
+        // complètes (P10 DZ / NC8 UE), comme le fait la recherche unitaire côté frontend.
+        try {
+            List<Position> leaves = nationalLeafResolver.resolveAll(result, zone);
+            return leaves.isEmpty() ? result : leaves;
+        } catch (Exception e) {
+            log.warn("Résolution des sous-positions nationales ignorée pour '{}': {}", termeRecherche, e.getMessage());
+            return result;
+        }
     }
 
     @GetMapping(value = "/guest-quota", produces = "application/json")

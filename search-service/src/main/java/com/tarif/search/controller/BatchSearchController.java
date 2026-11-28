@@ -2,7 +2,7 @@ package com.tarif.search.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tarif.search.model.Position;
-import com.tarif.search.model.Position10Dz;
+import com.tarif.search.service.NationalLeafResolver;
 import com.tarif.search.service.Position10DzService;
 import com.tarif.search.service.Position6DzService;
 import com.tarif.search.service.TariffPositionService;
@@ -23,7 +23,6 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
-import java.text.Normalizer;
 import java.util.*;
 
 /**
@@ -46,6 +45,7 @@ public class BatchSearchController {
     private final Position10DzService position10DzService;
     private final TariffPositionService tariffPositionService;
     private final BatchOwnershipService batchOwnershipService;
+    private final NationalLeafResolver nationalLeafResolver;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Autowired
@@ -60,6 +60,8 @@ public class BatchSearchController {
         this.position10DzService = position10DzService;
         this.tariffPositionService = tariffPositionService;
         this.batchOwnershipService = batchOwnershipService;
+        this.nationalLeafResolver = new NationalLeafResolver(
+                position6DzService, position10DzService, tariffPositionService);
     }
 
     public BatchSearchController(
@@ -394,10 +396,11 @@ public class BatchSearchController {
                     if (p == null || p.getCode() == null) {
                         continue;
                     }
-                    Position resolved = resolveBatchPosition(p, isPos10, normZone);
-                    if (resolved != null && resolved.getCode() != null && !resolved.getCode().isBlank()
-                            && seen.add(resolved.getCode())) {
-                        normalized.add(resolved);
+                    for (Position resolved : resolveBatchPositions(p, isPos10, normZone)) {
+                        if (resolved != null && resolved.getCode() != null && !resolved.getCode().isBlank()
+                                && seen.add(resolved.getCode())) {
+                            normalized.add(resolved);
+                        }
                     }
                 }
 
@@ -410,59 +413,24 @@ public class BatchSearchController {
         }
     }
 
-    private Position resolveBatchPosition(Position raw, boolean isPos10, String zone) {
+    /**
+     * Résout une position IA. En mode HS-06 : un seul code à 6 chiffres.
+     * En mode POSITIONS10 : une ou plusieurs feuilles nationales (P10 DZ / NC8 UE),
+     * la première étant le choix par défaut (même logique que la recherche unitaire).
+     */
+    private List<Position> resolveBatchPositions(Position raw, boolean isPos10, String zone) {
         String digits = raw.getCode() != null ? raw.getCode().replaceAll("[^0-9]", "") : "";
         if (digits.isEmpty()) {
-            return null;
+            return Collections.emptyList();
         }
-        String justif = raw.getJustification();
 
         if (!isPos10) {
             String hs6 = digits.length() > 6 ? digits.substring(0, 6) : digits;
             String desc = lookupHs6Description(zone, hs6);
-            return new Position(hs6, desc, justif);
+            return List.of(new Position(hs6, desc, raw.getJustification()));
         }
 
-        // Mode POSITIONS10 : NC8 (8 chiffres en EU) ou P10 (10 chiffres en DZ)
-        boolean isEu = "EU".equals(zone);
-        int targetLen = isEu ? 8 : 10;
-
-        if (digits.length() == targetLen) {
-            String exactDesc = lookupLeafDescription(zone, digits);
-            if (exactDesc != null && !exactDesc.isBlank()) {
-                return new Position(digits, exactDesc, justif);
-            }
-        }
-
-        if (!isEu && digits.length() == 8) {
-            String padded10 = digits + "00";
-            String paddedDesc = lookupLeafDescription("DZ", padded10);
-            if (paddedDesc != null && !paddedDesc.isBlank()) {
-                return new Position(padded10, paddedDesc, justif);
-            }
-        }
-
-        if (digits.length() >= 6) {
-            String hs6 = digits.substring(0, 6);
-            List<Position> leaves = getSelectableLeavesForHs6(zone, hs6, targetLen);
-            if (leaves.size() == 1) {
-                Position only = leaves.get(0);
-                return new Position(only.getCode(), only.getDescription(), justif);
-            }
-            if (leaves.size() > 1) {
-                Position matched = matchBestLeaf(leaves, justif);
-                if (matched != null) {
-                    return new Position(matched.getCode(), matched.getDescription(), justif);
-                }
-            }
-            String hs6Desc = lookupHs6Description(zone, hs6);
-            if (hs6Desc != null && !hs6Desc.isBlank()) {
-                return new Position(hs6, hs6Desc, justif);
-            }
-        }
-
-        String fallbackDesc = raw.getDescription();
-        return new Position(digits, fallbackDesc, justif);
+        return nationalLeafResolver.resolve(raw, zone);
     }
 
     private String lookupHs6Description(String zone, String hs6) {
@@ -474,107 +442,6 @@ public class BatchSearchController {
             desc = tariffPositionService.getHs6Description(zone, hs6);
         }
         return desc;
-    }
-
-    private String lookupLeafDescription(String zone, String code) {
-        String desc = tariffPositionService != null ? tariffPositionService.getDescription(zone, code) : null;
-        if ((desc == null || desc.isBlank()) && "DZ".equals(zone) && position10DzService != null) {
-            desc = position10DzService.getDescription(code);
-        }
-        return desc;
-    }
-
-    private List<Position> getSelectableLeavesForHs6(String zone, String hs6, int targetLen) {
-        List<Position> rawRows = new ArrayList<>();
-        if (tariffPositionService != null) {
-            rawRows = tariffPositionService.getContextPositionsForHs6(zone, hs6);
-        }
-        if (rawRows.isEmpty() && "DZ".equals(zone) && position10DzService != null) {
-            for (Position10Dz p10 : position10DzService.getPosition10DzsWithContextByPrefix(hs6 + "%")) {
-                rawRows.add(new Position(p10.getCode(), p10.getDescription()));
-            }
-        }
-        List<Position> leaves = new ArrayList<>();
-        for (Position row : rawRows) {
-            if (row == null || row.getCode() == null) continue;
-            String clean = row.getCode().replaceAll("[^0-9]", "");
-            if (clean.length() == targetLen) {
-                leaves.add(new Position(clean, row.getDescription()));
-            }
-        }
-        return leaves;
-    }
-
-    private Position matchBestLeaf(List<Position> leaves, String contextText) {
-        Set<String> queryTokens = tokenizeForMatch(contextText);
-        Position best = null;
-        int bestScore = 0;
-        int secondBest = 0;
-
-        for (Position leaf : leaves) {
-            Set<String> leafTokens = tokenizeForMatch(leaf.getDescription());
-            int score = 0;
-            for (String token : queryTokens) {
-                if (leafTokens.contains(token)) {
-                    score++;
-                }
-            }
-            if (score > bestScore) {
-                secondBest = bestScore;
-                bestScore = score;
-                best = leaf;
-            } else if (score > secondBest) {
-                secondBest = score;
-            }
-        }
-
-        if (bestScore >= 1 && bestScore > secondBest) {
-            return best;
-        }
-
-        // Si exactement 2 subdivisions dont une résiduelle "Autres" et aucun mot-clé spécifique ne matche l'autre
-        if (leaves.size() == 2 && bestScore == 0) {
-            Position autresLeaf = null;
-            int autresCount = 0;
-            for (Position leaf : leaves) {
-                String cleanedDesc = normalizeText(leaf.getDescription());
-                if ("autres".equals(cleanedDesc)) {
-                    autresLeaf = leaf;
-                    autresCount++;
-                }
-            }
-            if (autresCount == 1) {
-                return autresLeaf;
-            }
-        }
-
-        return null;
-    }
-
-    private Set<String> tokenizeForMatch(String text) {
-        String norm = normalizeText(text);
-        if (norm.isEmpty()) {
-            return Collections.emptySet();
-        }
-        Set<String> stopWords = Set.of("les", "des", "aux", "dans", "pour", "par", "sur", "avec", "sans", "autres", "autre", "que", "qui", "une", "son", "ses", "code", "chapitre", "position", "sous");
-        Set<String> tokens = new HashSet<>();
-        for (String part : norm.split("\\s+")) {
-            if (part.length() >= 4 && !stopWords.contains(part)) {
-                tokens.add(part);
-            }
-        }
-        return tokens;
-    }
-
-    private String normalizeText(String text) {
-        if (text == null) {
-            return "";
-        }
-        return Normalizer.normalize(text, Normalizer.Form.NFD)
-                .replaceAll("\\p{M}+", "")
-                .replaceAll("[^\\p{L}\\p{N}]+", " ")
-                .trim()
-                .toLowerCase(Locale.ROOT);
     }
 
     private boolean isAuthorizedForBatch(String batchId) {
