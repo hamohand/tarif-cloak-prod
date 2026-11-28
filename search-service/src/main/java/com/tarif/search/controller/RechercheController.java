@@ -3,6 +3,7 @@ package com.tarif.search.controller;
 import com.tarif.search.client.BackendClient;
 import com.tarif.search.dto.QuotaCheckResponse;
 import com.tarif.search.event.SearchEventPublisher;
+import com.tarif.search.model.ListAnswer;
 import com.tarif.search.model.Position;
 import com.tarif.search.model.UsageInfo;
 import com.tarif.search.service.GuestTrialService;
@@ -95,29 +96,46 @@ public class RechercheController {
     public List<Position> reponsePositions6(
             @RequestParam String termeRecherche,
             @RequestParam(required = false, defaultValue = "DZ") String zone,
+            @RequestParam(required = false) String format,
             HttpServletRequest request,
             HttpServletResponse response) {
-        return executeSearch(termeRecherche, SearchLevel.POSITIONS6, zone, "/recherche/positions6", request, response);
+        List<Position> result = executeSearch(termeRecherche, SearchLevel.POSITIONS6, zone, "/recherche/positions6", request, response);
+        return toListFormatIfRequested(result, format, zone, false, termeRecherche);
+    }
+
+    public List<Position> reponsePositions6(
+            String termeRecherche,
+            String zone,
+            HttpServletRequest request,
+            HttpServletResponse response) {
+        return reponsePositions6(termeRecherche, zone, null, request, response);
     }
 
     @GetMapping(value = {"/positions10", "/positions-nationales"}, produces = "application/json")
     public List<Position> reponsePositions10(
             @RequestParam String termeRecherche,
             @RequestParam(required = false, defaultValue = "DZ") String zone,
-            @RequestParam(required = false, defaultValue = "false") boolean feuillesNationales,
+            @RequestParam(required = false) String format,
             HttpServletRequest request,
             HttpServletResponse response) {
         List<Position> result = executeSearch(termeRecherche, SearchLevel.POSITIONS10, zone, "/recherche/positions10", request, response);
-        if (!feuillesNationales || nationalLeafResolver == null || result == null || result.isEmpty()) {
+        return toListFormatIfRequested(result, format, zone, true, termeRecherche);
+    }
+
+    /**
+     * Recherche par listes ({@code format=liste}) : applique la règle de réponse standardisée
+     * (identique à la liste batch) - code retenu ou code SH6 / position 4 « à préciser ».
+     */
+    private List<Position> toListFormatIfRequested(List<Position> result, String format, String zone,
+                                                   boolean national, String termeRecherche) {
+        if (!"liste".equalsIgnoreCase(format) || nationalLeafResolver == null || result == null || result.isEmpty()) {
             return result;
         }
-        // Recherche par listes : les codes 4 / 6 chiffres sont résolus en sous-positions nationales
-        // complètes (P10 DZ / NC8 UE), comme le fait la recherche unitaire côté frontend.
         try {
-            List<Position> leaves = nationalLeafResolver.resolveAll(result, zone);
-            return leaves.isEmpty() ? result : leaves;
+            List<ListAnswer> answers = nationalLeafResolver.answerAll(result, zone, national);
+            return answers.isEmpty() ? result : new ArrayList<>(answers);
         } catch (Exception e) {
-            log.warn("Résolution des sous-positions nationales ignorée pour '{}': {}", termeRecherche, e.getMessage());
+            log.warn("Format liste ignoré pour '{}': {}", termeRecherche, e.getMessage());
             return result;
         }
     }

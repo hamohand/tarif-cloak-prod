@@ -124,7 +124,8 @@ class OpenAiBatchProviderTest {
                 .build();
         when(batchService.getBatchStatus("batch_eu")).thenReturn(endedStatus);
 
-        // L'IA retourne un code SH6 080810 en mode NC8 (EU) -> résolu vers la feuille officielle 08081080
+        // L'IA retourne un code SH6 080810 en mode NC8 (EU) sans justification discriminante
+        // -> réponse standardisée : SH6 080810 « à préciser » (2 codes NC8 possibles)
         when(batchService.getBatchResults("batch_eu")).thenReturn(List.of(
                 BatchResult.builder()
                         .customId("item-1")
@@ -143,8 +144,10 @@ class OpenAiBatchProviderTest {
         var response = controller.getBatchResults("batch_eu", "positions10", "EU");
         assertNotNull(response.getBody());
         String enrichedJson = response.getBody().getResults().get(0).getContent();
-        assertTrue(enrichedJson.contains("\"08081080\""));
-        assertTrue(enrichedJson.contains("- - Autres"));
+        assertTrue(enrichedJson.contains("\"code\":\"080810\""));
+        assertTrue(enrichedJson.contains("\"statut\":\"A_PRECISER\""));
+        assertTrue(enrichedJson.contains("\"nbCodesNationaux\":2"));
+        assertTrue(enrichedJson.contains("\"niveau\":\"SH6\""));
     }
 
     @Test

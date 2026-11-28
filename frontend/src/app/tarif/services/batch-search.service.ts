@@ -43,6 +43,11 @@ export interface ParsedHsCode {
   code: string;
   description?: string;
   justification: string;
+  /** Réponse standardisée des listes (voir ListAnswerItem) */
+  niveau?: string;
+  statut?: string;
+  nbCodesNationaux?: number | null;
+  commentaire?: string;
 }
 
 export interface BatchResult {
@@ -241,7 +246,11 @@ export class BatchSearchService {
             return {
               code: typeof codeVal === 'string' ? codeVal.trim() : String(codeVal ?? ''),
               ...(descVal ? { description: descVal } : {}),
-              justification: justifStr
+              justification: justifStr,
+              ...(typeof item.niveau === 'string' ? { niveau: item.niveau } : {}),
+              ...(typeof item.statut === 'string' ? { statut: item.statut } : {}),
+              ...(typeof item.nbCodesNationaux === 'number' ? { nbCodesNationaux: item.nbCodesNationaux } : {}),
+              ...(typeof item.commentaire === 'string' ? { commentaire: item.commentaire } : {})
             };
           }
           return { code: String(item), justification: '' };

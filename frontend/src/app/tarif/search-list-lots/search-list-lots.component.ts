@@ -5,14 +5,14 @@ import {Article} from "../shared/model/articles";
 import {SearchService} from "../services/search.service";
 import {SearchStateService, TariffSearchEndpoint, TariffZone} from "../services/search-state.service";
 import {environment} from "../../../environments/environment";
-import {formatNationalCode} from "../shared/national-code-format";
+import {ListAnswerRow, buildListAnswerRow} from "../shared/list-answer";
+import {ListAnswersPanelComponent} from "../shared/list-answers-panel.component";
 import * as Papa from "papaparse";
 import {
     Subscription,
     bufferCount,
     catchError,
     concatMap,
-    delay,
     finalize,
     forkJoin,
     from,
@@ -28,19 +28,19 @@ import {OAuthService} from 'angular-oauth2-oidc';
 @Component({
   selector: 'app-search-list-lots',
   standalone: true,
-    imports: [CommonModule, FormsModule],
+    imports: [CommonModule, FormsModule, ListAnswersPanelComponent],
   templateUrl: './search-list-lots.component.html',
   styleUrl: './search-list-lots.component.css'
 })
 export class SearchListLotsComponent implements OnInit, OnDestroy {
     lesarticles: Article[] = [];
+    /** Réponses standardisées (une ligne par article), identiques à la liste batch. */
+    rows: ListAnswerRow[] = [];
     fileName: string = '';
-    lastSavedFileName: string = '';
     reponse: string = ''
     isLoading: boolean = false;
     error: string | null = null;
     isSearchComplete: boolean = false;
-    isSaved: boolean = false;
 
     completedCount: number = 0;
     totalCount: number = 0;
@@ -127,11 +127,19 @@ export class SearchListLotsComponent implements OnInit, OnDestroy {
         return 'HS-06 International · 6 chiffres';
     }
 
-    private getExportModeSlug(): string {
-        if (this.executedEndpoint === 'positions10') {
-            return this.executedZone === 'EU' ? 'nc8-ue' : 'p10-dz';
-        }
-        return 'hs6';
+    /** Nom de base des fichiers de réponses (nom du fichier importé, sans extension). */
+    get baseFileName(): string {
+        return this.fileName.substring(0, this.fileName.lastIndexOf('.')) || this.fileName || 'liste';
+    }
+
+    reset(): void {
+        this.lesarticles = [];
+        this.rows = [];
+        this.fileName = '';
+        this.isSearchComplete = false;
+        this.completedCount = 0;
+        this.totalCount = 0;
+        this.error = null;
     }
 
     onFileSelected(event: Event): void {
@@ -142,9 +150,9 @@ export class SearchListLotsComponent implements OnInit, OnDestroy {
         this.fileName = file.name;
         this.isLoading = true;
         this.lesarticles = [];
+        this.rows = [];
         this.error = null;
         this.isSearchComplete = false;
-        this.isSaved = false;
         this.completedCount = 0;
         this.totalCount = 0;
 
@@ -245,8 +253,9 @@ export class SearchListLotsComponent implements OnInit, OnDestroy {
       this.isWaitingBetweenBatches = false;
       this.error = null;
       this.isSearchComplete = false;
-      this.isSaved = false;
       this.completedCount = 0;
+      this.rows = new Array<ListAnswerRow>(this.lesarticles.length);
+      const positions = new Map<Article, number>(this.lesarticles.map((a, i) => [a, i]));
 
       from(this.lesarticles).pipe(
           // 1. Crée des paquets de taille paramétrable (1 à 15 pour respecter le burst Traefik)
@@ -256,17 +265,15 @@ export class SearchListLotsComponent implements OnInit, OnDestroy {
           concatMap((batchOfArticles: Article[], index: number) => {
               console.log(`Traitement du paquet n°${index + 1} (${batchOfArticles.length} articles, mode=${endpointToRun}, zone=${zoneToRun})...`);
 
-              // Chaque observable mute directement l'article (référence vers lesarticles[i])
-              const searchRequests$ = batchOfArticles.map(article =>
-                  this.createArticleSearchObservable(article, endpointToRun, zoneToRun).pipe(
-                      tap((results: {code: string, description: string}[]) => {
-                          article.code = results[0]?.code || '';
-                          article.description = results[0]?.description || '';
-                          article.options = results.length > 1 ? results : undefined;
+              const searchRequests$ = batchOfArticles.map(article => {
+                  const position = positions.get(article) ?? 0;
+                  return this.createArticleSearchObservable(article, position + 1, endpointToRun, zoneToRun).pipe(
+                      tap((row: ListAnswerRow) => {
+                          this.rows[position] = row;
                           this.completedCount++;
                       })
-                  )
-              );
+                  );
+              });
 
               const hasMoreBatches = (index + 1) * effectiveBatchSize < this.totalCount;
               return forkJoin(searchRequests$).pipe(
@@ -289,7 +296,8 @@ export class SearchListLotsComponent implements OnInit, OnDestroy {
               this.isWaitingBetweenBatches = false;
               this.isLoading = false;
               this.isSearchComplete = true;
-              console.log("Traitement de tous les paquets terminé.", this.lesarticles);
+              this.rows = this.rows.filter(r => !!r);
+              console.log("Traitement de tous les paquets terminé.", this.rows);
           })
       ).subscribe({
           next: () => {},
@@ -300,155 +308,25 @@ export class SearchListLotsComponent implements OnInit, OnDestroy {
       });
     }
 
+    /**
+     * Recherche d'un article avec la réponse standardisée du serveur (`format=liste`) :
+     * code retenu, ou code SH6 / position 4 « à préciser » (même règle que la liste batch).
+     */
     private createArticleSearchObservable(
         article: Article,
+        index: number,
         endpoint: TariffSearchEndpoint,
         zone: TariffZone
-    ): Observable<{code: string, description: string}[]> {
-        if (!article.article || !article.article.trim()) {
-            return of([{code: article.code || '', description: article.description || ''}]).pipe(delay(0));
-        }
-        // feuillesNationales=true : en P10 / NC8, le serveur résout les codes 4 / 6 chiffres en
-        // sous-positions nationales complètes (même résultat que la recherche d'un seul produit).
-        const isNational = endpoint === 'positions10';
-        return this.searchService.searchCodes(article.article, endpoint, zone, isNational).pipe(
-            map((results: any[]) => {
-                if (Array.isArray(results) && results.length > 0) {
-                    const valid = results
-                        .filter(r => r.code && r.code.trim() !== '')
-                        .map(r => ({
-                            code: (isNational ? formatNationalCode(r.code) : r.code) as string,
-                            description: (r.description || '') as string
-                        }));
-                    if (valid.length > 0) return valid;
-                }
-                return [{code: article.code || '', description: article.description || ''}];
-            }),
+    ): Observable<ListAnswerRow> {
+        return this.searchService.searchCodes(article.article, endpoint, zone, true).pipe(
+            map((results: any[]) => buildListAnswerRow(index, article.article, results, endpoint, zone)),
             catchError((err: any) => {
                 console.error(err);
-                if (!this.error) {
-                    this.error = err?.message || 'Certaines requêtes ont échoué. Les codes originaux sont conservés.';
-                }
-                return of([{code: article.code || '', description: article.description || ''}]);
+                return of(buildListAnswerRow(index, article.article, null, endpoint, zone,
+                    err?.message || 'Erreur lors de la recherche de cet article.'));
             })
         );
     }
-
-    saveAndDownloadAll(): void {
-        if (!this.lesarticles?.length) return;
-
-        const data: {article: string, code: string, description: string}[] = [];
-        for (const art of this.lesarticles) {
-            if (art.options && art.options.length > 1) {
-                for (const opt of art.options) {
-                    data.push({ article: art.article, code: opt.code, description: opt.description });
-                }
-            } else {
-                data.push({ article: art.article, code: art.code, description: art.description });
-            }
-        }
-
-        const tsvContent = Papa.unparse(data, { delimiter: "\t", header: true });
-        const blob = new Blob(['\uFEFF' + tsvContent], { type: 'text/tab-separated-values;charset=utf-8;' });
-        const url = window.URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        const baseFileName = this.fileName.substring(0, this.fileName.lastIndexOf('.')) || this.fileName || 'export';
-        const slug = this.getExportModeSlug();
-        const outName = `resultat-all-${slug}-${baseFileName}.tsv`;
-        link.href = url;
-        link.download = outName;
-        link.style.display = 'none';
-        document.body.appendChild(link);
-        link.click();
-        setTimeout(() => {
-            if (link.parentNode) {
-                link.parentNode.removeChild(link);
-            }
-            window.URL.revokeObjectURL(url);
-        }, 1000);
-        this.lastSavedFileName = outName;
-        this.isSaved = true;
-    }
-
-    selectOption(index: number, opt: {code: string, description: string}): void {
-        this.lesarticles[index].code = opt.code;
-        this.lesarticles[index].description = opt.description;
-    }
-
-    get selectionCount(): number {
-        return this.lesarticles.filter(a => a.options && a.options.length > 1).length;
-    }
-
-    saveAndDownload(): void {
-        if (!this.lesarticles?.length) {
-            return;
-        }
-
-        const data = this.lesarticles.map(({ article, code, description }) => ({ article, code, description }));
-        const tsvContent = Papa.unparse(data, {
-            delimiter: "\t",
-            header: true,
-        });
-
-        const blob = new Blob(['\uFEFF' + tsvContent], { type: 'text/tab-separated-values;charset=utf-8;' });
-        const url = window.URL.createObjectURL(blob);
-        const link = document.createElement("a");
-
-        // On s'assure que le nom du fichier de sortie a TOUJOURS l'extension .tsv
-        const baseFileName = this.fileName.substring(0, this.fileName.lastIndexOf('.')) || this.fileName || 'export';
-        const slug = this.getExportModeSlug();
-        const outName = `resultat-${slug}-${baseFileName}.tsv`;
-        link.href = url;
-        link.download = outName;
-        link.style.display = 'none';
-
-        document.body.appendChild(link);
-        link.click();
-        setTimeout(() => {
-            if (link.parentNode) {
-                link.parentNode.removeChild(link);
-            }
-            window.URL.revokeObjectURL(url);
-        }, 1000);
-        this.lastSavedFileName = outName;
-        this.isSaved = true;
-    }
-
-  // ---- TEST TEMPORAIRE — à supprimer après validation ----
-  loadTestData(): void {
-    this.executedEndpoint = this.searchEndpoint;
-    this.executedZone = this.currentZone;
-    const isPos10 = this.executedEndpoint === 'positions10';
-    const isEu = this.executedZone === 'EU';
-    const fmt = (hs6: string, euSuffix: string, dzSuffix: string): string => {
-      if (!isPos10) return hs6;
-      return isEu ? `${hs6}${euSuffix}` : `${hs6}${dzSuffix}`;
-    };
-
-    this.lesarticles = [
-      { article: 'câble électrique', code: fmt('8544.42', '.90', '.10.00'), description: 'Conducteurs électriques pour tension ≤ 1000V', options: [
-          { code: fmt('8544.42', '.90', '.10.00'), description: 'Conducteurs électriques pour tension ≤ 1000V' },
-          { code: fmt('8544.49', '.95', '.91.00'), description: 'Autres conducteurs électriques' },
-          { code: fmt('7312.10', '.20', '.10.00'), description: 'Torons et câbles en acier inoxydable' }
-      ]},
-      { article: 'huile', code: fmt('1509.20', '.00', '.00.00'), description: "Huile d'olive vierge extra", options: [
-          { code: fmt('1509.20', '.00', '.00.00'), description: "Huile d'olive vierge extra" },
-          { code: fmt('2710.19', '.81', '.31.00'), description: 'Huiles minérales lubrifiantes' }
-      ]},
-      { article: 'sel', code: fmt('2501.00', '.91', '.10.00'), description: 'Sel destiné à la consommation humaine' },
-      { article: 'voitures diesel', code: fmt('8703.32', '.19', '.11.00'), description: 'Véhicules à moteur diesel, cylindrée > 1500 cm³' },
-    ] as Article[];
-    this.fileName = 'test-demo.tsv';
-    this.totalCount = this.lesarticles.length;
-    this.completedCount = this.lesarticles.length;
-    this.isSearchComplete = true;
-    this.isLoading = false;
-    this.error = null;
-    this.isSaved = false;
-    this.lastSavedFileName = '';
-  }
-  // ---- FIN TEST ----
-
   // En savoir plus ...
   showMore: boolean = false;
   showMoreDonnees: boolean = false;

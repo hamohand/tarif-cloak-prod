@@ -161,14 +161,6 @@
             >
               🔄 Charger les résultats
             </button>
-            <button
-              type="button"
-              *ngIf="selectedBatch.results"
-              (click)="downloadResultsAsCsv(selectedBatch)"
-              class="btn btn-sm btn-success"
-            >
-              📥 Télécharger CSV
-            </button>
           </div>
         </div>
 
@@ -220,51 +212,20 @@
               <span class="summary-label">Erreurs:</span>
               <span class="summary-value">{{ selectedBatch.results.errorCount }}</span>
             </div>
-          </div>
-
-          <div class="results-list">
-            <div *ngFor="let result of selectedBatch.results.results" class="result-item">
-              <div class="result-header">
-                <div class="result-info">
-                  <span class="result-search-term" *ngIf="getSearchTerm(selectedBatch, result.customId) as searchTerm">
-                    🔍 {{ searchTerm }}
-                  </span>
-                  <span class="result-id">{{ result.customId }}</span>
-                </div>
-                <span
-                  class="result-status"
-                  [class.status-success]="result.resultType === 'succeeded'"
-                  [class.status-error]="result.resultType === 'errored'"
-                >
-                  {{ result.resultType === 'succeeded' ? '✅ Succès' : '❌ Erreur' }}
-                </span>
-              </div>
-
-              <div *ngIf="result.resultType === 'succeeded' && result.content" class="result-content">
-                <div *ngFor="let code of (result.parsedCodes || [])" class="hs-code">
-                  <div class="code-value">
-                    <strong>{{ getBatchCodeLabel(selectedBatch) }}:</strong>
-                    <span class="code-mono">{{ code.code }}</span>
-                  </div>
-                  <div *ngIf="code.description" class="code-description">
-                    <strong>Libellé officiel:</strong> {{ code.description }}
-                  </div>
-                  <div *ngIf="code.justification" class="code-justification">
-                    <strong>Justification:</strong> {{ code.justification }}
-                  </div>
-                </div>
-                <div class="result-tokens">
-                  <small>📊 Tokens: {{ result.inputTokens }} entrée / {{ result.outputTokens }} sortie</small>
-                </div>
-              </div>
-
-              <div *ngIf="result.resultType === 'errored'" class="result-error">
-                <strong>Erreur:</strong> {{ result.errorMessage }}
-              </div>
+            <div class="summary-item">
+              <span class="summary-label">Tokens:</span>
+              <span class="summary-value">{{ getTokenTotals(selectedBatch).input }} entrée / {{ getTokenTotals(selectedBatch).output }} sortie</span>
             </div>
           </div>
-        </div>
 
+          <!-- Tableau commun des listes (identique à la liste en temps réel) -->
+          <app-list-answers-panel
+            [rows]="selectedBatch.rows || []"
+            [mode]="selectedBatch.endpoint || 'positions6'"
+            [zone]="selectedBatch.zone || 'DZ'"
+            [baseFileName]="'batch-' + selectedBatch.batchId">
+          </app-list-answers-panel>
+        </div>
         <!-- Message si pas encore de résultats -->
         <div *ngIf="!selectedBatch.results && selectedBatch.status?.status === 'in_progress'" class="waiting">
           <div class="spinner"></div>

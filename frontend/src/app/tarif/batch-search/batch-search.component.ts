@@ -13,7 +13,8 @@ import {
 import { SearchStateService, TariffSearchEndpoint, TariffZone } from '../services/search-state.service';
 import { AuthService } from '../../core/services/auth.service';
 import { NotificationService } from '../../core/services/notification.service';
-import { formatNationalCode } from '../shared/national-code-format';
+import { ListAnswerRow, buildListAnswerRow } from '../shared/list-answer';
+import { ListAnswersPanelComponent } from '../shared/list-answers-panel.component';
 import { Subscription } from 'rxjs';
 import * as XLSX from 'xlsx';
 
@@ -27,12 +28,13 @@ interface BatchInfo {
   results?: BatchResultsResponse;
   error?: string;
   searchTermsMap?: Map<string, string>; // customId -> searchTerm
+  rows?: ListAnswerRow[]; // réponses standardisées (une ligne par article)
 }
 
 @Component({
   selector: 'app-batch-search',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, ListAnswersPanelComponent],
   templateUrl: './batch-search.component.html',
   styleUrls: ['./batch-search.component.css']
 })
@@ -243,15 +245,6 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
     return 'Code HS-06';
   }
 
-  private getBatchModeSlug(batch: BatchInfo): string {
-    const ep = batch.endpoint || 'positions6';
-    const zn = batch.zone || 'DZ';
-    if (ep === 'positions10') {
-      return zn === 'EU' ? 'nc8-ue' : 'p10-dz';
-    }
-    return 'hs6';
-  }
-
   /**
    * Gère la sélection d'un fichier.
    */
@@ -419,10 +412,11 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
 
     this.batchSearchService.getBatchResults(batchId, endpoint, zone).subscribe({
       next: (results) => {
-        const hydrated = this.hydrateResults(results, endpoint);
+        const hydrated = this.hydrateResults(results);
         const batch = this.batches.find(b => b.batchId === batchId);
         if (batch) {
           batch.results = hydrated;
+          batch.rows = this.buildRows(batch, hydrated);
           batch.error = undefined;
           if (this.selectedBatch?.batchId === batchId) {
             this.selectedBatch = batch;
@@ -448,27 +442,53 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Pré-parse une seule fois le contenu JSON des résultats pour l'affichage et l'export CSV.
-   * En P10 / NC8, les codes nationaux complets sont présentés en notation officielle (1206.00.10.00).
+   * Pré-parse une seule fois le contenu JSON des résultats (réponses standardisées du serveur).
    */
-  private hydrateResults(results: BatchResultsResponse, endpoint: TariffSearchEndpoint = 'positions6'): BatchResultsResponse {
+  private hydrateResults(results: BatchResultsResponse): BatchResultsResponse {
     if (results && Array.isArray(results.results)) {
-      const isNational = endpoint === 'positions10';
-      results.results = results.results.map(r => {
-        const codes = r.resultType === 'succeeded' && r.content
+      results.results = results.results.map(r => ({
+        ...r,
+        parsedCodes: r.resultType === 'succeeded' && r.content
           ? this.parseResultContent(r.content)
-          : [];
-        return {
-          ...r,
-          parsedCodes: isNational
-            ? codes.map(c => ({ ...c, code: formatNationalCode(c.code) }))
-            : codes
-        };
-      });
+          : []
+      }));
     }
     return results;
   }
 
+  /**
+   * Construit le tableau commun (une ligne par article, dans l'ordre de soumission),
+   * avec la même règle que la liste en temps réel.
+   */
+  private buildRows(batch: BatchInfo, results: BatchResultsResponse): ListAnswerRow[] {
+    const mode: TariffSearchEndpoint = batch.endpoint || 'positions6';
+    const zone: TariffZone = batch.zone || 'DZ';
+    const list = Array.isArray(results?.results) ? results.results : [];
+    const order = (customId: string, fallback: number): number => {
+      const m = /-(\d+)$/.exec(customId || '');
+      return m ? Number(m[1]) : fallback;
+    };
+    return list
+      .map((r, i) => ({ r, pos: order(r.customId, i) }))
+      .sort((a, b) => a.pos - b.pos)
+      .map(({ r, pos }) => {
+        const article = this.getSearchTerm(batch, r.customId) || r.customId;
+        if (r.resultType !== 'succeeded') {
+          return buildListAnswerRow(pos + 1, article, null, mode, zone,
+            r.errorMessage || r.errorType || 'Erreur lors du traitement de cet article.');
+        }
+        return buildListAnswerRow(pos + 1, article, r.parsedCodes || [], mode, zone);
+      });
+  }
+
+  /** Totaux de tokens du batch (informations techniques affichées à l'écran uniquement). */
+  getTokenTotals(batch: BatchInfo | null): { input: number; output: number } {
+    const list = batch?.results?.results || [];
+    return {
+      input: list.reduce((sum, r) => sum + (r.inputTokens || 0), 0),
+      output: list.reduce((sum, r) => sum + (r.outputTokens || 0), 0)
+    };
+  }
   /**
    * Annule un batch en cours.
    */
@@ -744,114 +764,5 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
         : 'RAG pour la recherche des : POSITIONS10 (P10 DZ)\n\n';
     }
     return 'RAG pour la recherche des : POSITIONS6\n\n';
-  }
-
-  private escapeCsvField(value: unknown): string {
-    if (value === null || value === undefined) {
-      return '""';
-    }
-    const str = String(value).replace(/\r?\n/g, ' ').replace(/"/g, '""');
-    return `"${str}"`;
-  }
-
-  /**
-   * Télécharge les résultats en CSV (UTF-8 avec BOM pour compatibilité Excel).
-   */
-  downloadResultsAsCsv(batch: BatchInfo | null): void {
-    if (!batch || !batch.results || !Array.isArray(batch.results.results)) {
-      this.notificationService.error('Aucun résultat disponible à télécharger pour ce batch.');
-      return;
-    }
-
-    if (batch.results.results.length === 0) {
-      this.notificationService.warning('Le batch ne contient aucune ligne de résultat.');
-      return;
-    }
-
-    try {
-      const modeBadge = this.getBatchModeBadge(batch);
-      const zoneLabel = (batch.zone || 'DZ') === 'EU' ? 'UE' : 'DZ';
-      const csvLines: string[] = [
-        'ID,Terme de recherche,Type,Zone,Statut,Code douanier,Description officielle,Justification,Input Tokens,Output Tokens'
-      ];
-
-      batch.results.results.forEach(result => {
-        const customId = result.customId || '';
-        const searchTerm = this.getSearchTerm(batch, customId);
-
-        if (result.resultType === 'succeeded' && result.content) {
-          const codes = result.parsedCodes ?? this.parseResultContent(result.content);
-          if (codes.length > 0) {
-            codes.forEach(code => {
-              csvLines.push([
-                this.escapeCsvField(customId),
-                this.escapeCsvField(searchTerm),
-                this.escapeCsvField(modeBadge),
-                this.escapeCsvField(zoneLabel),
-                this.escapeCsvField('Succès'),
-                this.escapeCsvField(code?.code ?? ''),
-                this.escapeCsvField(code?.description ?? ''),
-                this.escapeCsvField(code?.justification ?? ''),
-                String(result.inputTokens ?? 0),
-                String(result.outputTokens ?? 0)
-              ].join(','));
-            });
-          } else {
-            csvLines.push([
-              this.escapeCsvField(customId),
-              this.escapeCsvField(searchTerm),
-              this.escapeCsvField(modeBadge),
-              this.escapeCsvField(zoneLabel),
-              this.escapeCsvField('Aucun code trouvé'),
-              '""',
-              '""',
-              this.escapeCsvField(result.content),
-              String(result.inputTokens ?? 0),
-              String(result.outputTokens ?? 0)
-            ].join(','));
-          }
-        } else {
-          csvLines.push([
-            this.escapeCsvField(customId),
-            this.escapeCsvField(searchTerm),
-            this.escapeCsvField(modeBadge),
-            this.escapeCsvField(zoneLabel),
-            this.escapeCsvField('Erreur'),
-            '""',
-            '""',
-            this.escapeCsvField(result.errorMessage || result.errorType || 'Erreur lors du traitement'),
-            '0',
-            '0'
-          ].join(','));
-        }
-      });
-
-      // BOM UTF-8 + CRLF (RFC 4180) pour ouverture directe dans Excel
-      const csvContent = '\uFEFF' + csvLines.join('\r\n');
-      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-      const safeBatchId = String(batch.batchId || 'export').replace(/[^a-zA-Z0-9_-]/g, '_');
-      const slug = this.getBatchModeSlug(batch);
-      const filename = `batch-${slug}-${safeBatchId}-results.csv`;
-
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      link.style.display = 'none';
-      document.body.appendChild(link);
-      link.click();
-
-      setTimeout(() => {
-        if (link.parentNode) {
-          link.parentNode.removeChild(link);
-        }
-        window.URL.revokeObjectURL(url);
-      }, 5000);
-
-      this.notificationService.success(`Export CSV téléchargé (${filename})`);
-    } catch (err) {
-      console.error('Erreur lors de la génération du CSV batch:', err);
-      this.notificationService.error('Erreur lors de la génération du fichier CSV.');
-    }
   }
 }

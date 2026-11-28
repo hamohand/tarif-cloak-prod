@@ -202,19 +202,19 @@ export class SearchService {
   }
 
   /**
-   * @param nationalLeaves Recherche par listes : demande au serveur de résoudre les codes 4 / 6 chiffres
-   *   en sous-positions nationales complètes (P10 DZ / NC8 UE), la première étant le choix par défaut.
+   * @param listFormat Recherche par listes : demande au serveur la réponse standardisée (`format=liste`),
+   *   identique à la liste batch (code retenu, ou code SH6 / position 4 « à préciser »).
    *   La recherche unitaire n'en a pas besoin (elle décode elle-même la hiérarchie complète).
    */
   searchCodes(
     searchTerm: string,
     endpoint: 'positions6' | 'positions10' = 'positions6',
     zone: string = 'DZ',
-    nationalLeaves: boolean = false
+    listFormat: boolean = false
   ): Observable<any[]> {
     const params: Record<string, string> = { termeRecherche: searchTerm, zone };
-    if (nationalLeaves && endpoint === 'positions10') {
-      params['feuillesNationales'] = 'true';
+    if (listFormat) {
+      params['format'] = 'liste';
     }
     return this.http.get<any[]>(`${this.apiUrl}/${endpoint}`, {
       params,

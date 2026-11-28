@@ -1,6 +1,7 @@
 package com.tarif.search.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tarif.search.model.ListAnswer;
 import com.tarif.search.model.Position;
 import com.tarif.search.service.NationalLeafResolver;
 import com.tarif.search.service.Position10DzService;
@@ -389,20 +390,8 @@ public class BatchSearchController {
                 if (parsed == null || parsed.isEmpty()) {
                     continue;
                 }
-                List<Position> normalized = new ArrayList<>();
-                Set<String> seen = new LinkedHashSet<>();
-
-                for (Position p : parsed) {
-                    if (p == null || p.getCode() == null) {
-                        continue;
-                    }
-                    for (Position resolved : resolveBatchPositions(p, isPos10, normZone)) {
-                        if (resolved != null && resolved.getCode() != null && !resolved.getCode().isBlank()
-                                && seen.add(resolved.getCode())) {
-                            normalized.add(resolved);
-                        }
-                    }
-                }
+                // Règle de réponse standardisée (identique à la liste en temps réel)
+                List<ListAnswer> normalized = nationalLeafResolver.answerAll(parsed, normZone, isPos10);
 
                 if (!normalized.isEmpty()) {
                     res.setContent(objectMapper.writeValueAsString(Map.of("items", normalized)));
@@ -412,38 +401,6 @@ public class BatchSearchController {
             }
         }
     }
-
-    /**
-     * Résout une position IA. En mode HS-06 : un seul code à 6 chiffres.
-     * En mode POSITIONS10 : une ou plusieurs feuilles nationales (P10 DZ / NC8 UE),
-     * la première étant le choix par défaut (même logique que la recherche unitaire).
-     */
-    private List<Position> resolveBatchPositions(Position raw, boolean isPos10, String zone) {
-        String digits = raw.getCode() != null ? raw.getCode().replaceAll("[^0-9]", "") : "";
-        if (digits.isEmpty()) {
-            return Collections.emptyList();
-        }
-
-        if (!isPos10) {
-            String hs6 = digits.length() > 6 ? digits.substring(0, 6) : digits;
-            String desc = lookupHs6Description(zone, hs6);
-            return List.of(new Position(hs6, desc, raw.getJustification()));
-        }
-
-        return nationalLeafResolver.resolve(raw, zone);
-    }
-
-    private String lookupHs6Description(String zone, String hs6) {
-        if (hs6 == null || hs6.length() < 6) {
-            return null;
-        }
-        String desc = position6DzService != null ? position6DzService.getDescription(hs6) : null;
-        if ((desc == null || desc.isBlank()) && tariffPositionService != null) {
-            desc = tariffPositionService.getHs6Description(zone, hs6);
-        }
-        return desc;
-    }
-
     private boolean isAuthorizedForBatch(String batchId) {
         if (batchOwnershipService == null) {
             return true;

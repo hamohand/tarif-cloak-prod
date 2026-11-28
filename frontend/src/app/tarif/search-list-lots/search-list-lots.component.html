@@ -21,7 +21,7 @@
       <div class="step-title">Traitement</div>
     </div>
     <div class="step-line"></div>
-    <div class="step" [class.active]="isSearchComplete" [class.completed]="isSaved">
+    <div class="step" [class.active]="isSearchComplete" [class.completed]="isSearchComplete">
       <div class="step-number">4</div>
       <div class="step-title">Résultats</div>
     </div>
@@ -66,12 +66,6 @@
         @if(error) {
           <div class="error-alert mt-4">{{ error }}</div>
         }
-
-        <!-- TEST TEMPORAIRE — à supprimer après validation -->
-        <div class="test-bar">
-          <button class="btn-ghost btn-test" (click)="loadTestData()">🧪 Charger données de test</button>
-        </div>
-        <!-- FIN TEST -->
       </div>
     }
 
@@ -192,77 +186,17 @@
           <p>Tous les articles ont été analysés en mode <strong>{{ executedModeSummary }}</strong>.</p>
         </div>
 
-        @if(selectionCount > 0) {
-          <div class="selection-notice">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-            <span><strong>{{ selectionCount }} article{{ selectionCount > 1 ? 's ont' : ' a' }} plusieurs codes possibles.</strong> Sélectionnez le bon code avant de télécharger.</span>
-          </div>
-        }
-
-        <div class="preview-section">
-          <button class="btn-ghost" (click)="toggleAfficheResultat()">
-            {{ showMoreResultat ? 'Masquer les résultats' : 'Voir / valider les résultats' }}
-          </button>
-
-          @if(showMoreResultat) {
-            <div class="table-container neumorphic-inset results-scroll">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Article</th>
-                    <th>{{ executedCodeColumnHeader }}</th>
-                    <th>Description</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  @for (art of lesarticles; track art; let i = $index) {
-                    <tr>
-                      <td>{{ art.article }}</td>
-                      @if (art.options && art.options.length > 1) {
-                        <td colspan="2">
-                          <div class="radio-group">
-                            @for (opt of art.options; track opt.code) {
-                              <label class="radio-option" [class.selected]="art.code === opt.code">
-                                <input type="radio"
-                                       [name]="'art-' + i"
-                                       [checked]="art.code === opt.code"
-                                       (change)="selectOption(i, opt)">
-                                <strong>{{ opt.code }}</strong>
-                                <span>{{ opt.description }}</span>
-                              </label>
-                            }
-                          </div>
-                        </td>
-                      } @else {
-                        <td><strong>{{ art.code }}</strong></td>
-                        <td>{{ art.description }}</td>
-                      }
-                    </tr>
-                  }
-                </tbody>
-              </table>
-            </div>
-          }
-        </div>
+        <!-- Tableau commun des listes (identique à la liste batch) -->
+        <app-list-answers-panel
+          [rows]="rows"
+          [mode]="executedEndpoint"
+          [zone]="executedZone"
+          [baseFileName]="baseFileName">
+        </app-list-answers-panel>
 
         <div class="action-bar centered mt-4">
-          <button class="cta-button primary" (click)="saveAndDownload()">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            Télécharger (sélection)
-          </button>
-          <button class="cta-button secondary-dl" (click)="saveAndDownloadAll()">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            Télécharger toutes les réponses
-          </button>
-          <button class="btn-secondary" (click)="lesarticles = []; fileName = ''; lastSavedFileName = ''; isSearchComplete = false; isSaved = false; completedCount = 0;">Nouveau fichier</button>
+          <button class="btn-secondary" (click)="reset()">Nouveau fichier</button>
         </div>
-
-        @if(isSaved) {
-          <div class="success-alert mt-4">
-            ✅ Le fichier a été téléchargé sous le nom <strong>{{ lastSavedFileName }}</strong>.
-          </div>
-        }
-
         @if(error) {
           <div class="error-alert mt-4">{{ error }}</div>
         }
