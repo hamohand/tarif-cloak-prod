@@ -112,7 +112,7 @@ public class OllamaService implements AiProvider {
     }
 
     @Override
-    public String completeJson(String titre, String systemPrompt, String userPrompt, int maxTokens) {
+    public String completeJson(String titre, String systemPrompt, String userPrompt, int maxTokens, boolean allowFastModel) {
         HttpHeaders httpHeaders = new HttpHeaders();
         httpHeaders.add("Content-Type", "application/json");
 

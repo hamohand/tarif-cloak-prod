@@ -27,10 +27,18 @@ public interface AiProvider {
     }
 
     /**
-     * Envoie une requête JSON libre avec prompt système et utilisateur personnalisés,
-     * toujours sur le modèle principal (utilisé par la contre-vérification comparative).
+     * Envoie une requête JSON libre avec prompt système et utilisateur personnalisés.
+     * Par défaut sur le modèle principal ({@code allowFastModel = false}).
      */
     default String completeJson(String titre, String systemPrompt, String userPrompt, int maxTokens) {
+        return completeJson(titre, systemPrompt, userPrompt, maxTokens, false);
+    }
+
+    /**
+     * Variante autorisant le modèle rapide/économique (ex. Temps 1 de la contre-vérification comparative),
+     * avec repli automatique sur le modèle principal si le modèle rapide est indisponible.
+     */
+    default String completeJson(String titre, String systemPrompt, String userPrompt, int maxTokens, boolean allowFastModel) {
         throw new UnsupportedOperationException("completeJson non implémenté pour ce provider");
     }
 

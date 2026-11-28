@@ -183,10 +183,21 @@ public class AnthropicService implements AiProvider {
 
     @Override
     public String completeJson(String titre, String systemPrompt, String userPrompt, int maxTokens) {
+        return completeJson(titre, systemPrompt, userPrompt, maxTokens, false);
+    }
+
+    @Override
+    public String completeJson(String titre, String systemPrompt, String userPrompt, int maxTokens, boolean allowFastModel) {
         if (apiKey == null || apiKey.isBlank()) {
             log.error("Clé API Anthropic non configurée");
             return "";
         }
+
+        boolean useFastModel = allowFastModel
+                && !fastModelDisabled
+                && fastModel != null && !fastModel.isBlank()
+                && !fastModel.equals(model);
+        String effectiveModel = useFastModel ? fastModel : model;
 
         HttpHeaders httpHeaders = new HttpHeaders();
         httpHeaders.add("x-api-key", apiKey);
@@ -194,7 +205,7 @@ public class AnthropicService implements AiProvider {
         httpHeaders.add("anthropic-version", "2023-06-01");
 
         Map<String, Object> requestBody = new HashMap<>();
-        requestBody.put("model", model);
+        requestBody.put("model", effectiveModel);
         requestBody.put("system", systemPrompt);
         requestBody.put("messages", new Object[]{
                 Map.of("role", "user", "content", userPrompt)
@@ -234,6 +245,11 @@ public class AnthropicService implements AiProvider {
             }
             return "";
         } catch (Exception e) {
+            if (useFastModel && isModelNotFoundError(e)) {
+                fastModelDisabled = true;
+                log.warn("Modèle rapide '{}' indisponible (404/déprécié) sur {} — repli sur '{}'", fastModel, titre, model);
+                return completeJson(titre, systemPrompt, userPrompt, maxTokens, false);
+            }
             log.error("Erreur lors de la requête Anthropic ({}): {}", titre, e.getMessage());
             throw new AiProviderException("Erreur Anthropic: " + e.getMessage(), e);
         }

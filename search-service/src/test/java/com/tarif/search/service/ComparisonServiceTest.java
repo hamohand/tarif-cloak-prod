@@ -62,12 +62,12 @@ class ComparisonServiceTest {
     void aromeAlimentaire_rejetteCodeInventeEtPasseEnAVerifier() {
         stubAromeData();
 
-        // Temps 1 : 999999 n'existe pas dans la base, 210690 est déjà retenu -> seuls 330210 et 210610 doivent passer
-        when(aiService.completeJson(eq("COMPARAISON_CANDIDATS"), anyString(), anyString(), anyInt()))
+        // Temps 1 (modèle rapide = true) : 999999 n'existe pas dans la base, 210690 est déjà retenu -> seuls 330210 et 210610 doivent passer
+        when(aiService.completeJson(eq("COMPARAISON_CANDIDATS"), anyString(), anyString(), anyInt(), eq(true)))
                 .thenReturn("{\"candidates\": [\"999999\", \"210690\", \"210610\", \"330210\"]}");
 
-        // Temps 2 : retourne 210610 (ECARTE) puis 330210 (AUSSI_PLAUSIBLE) + tente un code inventé 888888
-        when(aiService.completeJson(eq("COMPARAISON_ANALYSE"), anyString(), anyString(), anyInt()))
+        // Temps 2 (modèle principal = false) : retourne 210610 (ECARTE) puis 330210 (AUSSI_PLAUSIBLE) + tente un code inventé 888888
+        when(aiService.completeJson(eq("COMPARAISON_ANALYSE"), anyString(), anyString(), anyInt(), eq(false)))
                 .thenReturn("""
                         {
                           "codeRetenuPlusSolide": "210690",
@@ -102,9 +102,9 @@ class ComparisonServiceTest {
         NeighborComparisonResponse resp = service.compare(
                 "Arôme alimentaire en poudre", "DZ", List.of("2106.90.99.00"));
 
-        // Vérifier que les notes légales ont bien été fournies au temps 2 et que 999999 n'y figure pas
+        // Vérifier que les notes légales ont bien été fournies au temps 2 (modèle principal) et que 999999 n'y figure pas
         ArgumentCaptor<String> promptCaptor = ArgumentCaptor.forClass(String.class);
-        verify(aiService).completeJson(eq("COMPARAISON_ANALYSE"), anyString(), promptCaptor.capture(), anyInt());
+        verify(aiService).completeJson(eq("COMPARAISON_ANALYSE"), anyString(), promptCaptor.capture(), anyInt(), eq(false));
         String step2Prompt = promptCaptor.getValue();
         assertTrue(step2Prompt.contains("Note 2 ch. 33"));
         assertTrue(step2Prompt.contains("Note 1 ch. 21"));
@@ -134,12 +134,12 @@ class ComparisonServiceTest {
     @DisplayName("Aucun code voisin valide -> pas d'appel temps 2, statut CONFIRME et message dédié")
     void aucunVoisinValide_sauteTemps2() {
         when(position6DzService.getDescription("120600")).thenReturn("Graines de tournesol");
-        when(aiService.completeJson(eq("COMPARAISON_CANDIDATS"), anyString(), anyString(), anyInt()))
+        when(aiService.completeJson(eq("COMPARAISON_CANDIDATS"), anyString(), anyString(), anyInt(), eq(true)))
                 .thenReturn("{\"candidates\": [\"999999\"]}");
 
         NeighborComparisonResponse resp = service.compare("Graines de tournesol", "DZ", List.of("1206001000"));
 
-        verify(aiService, never()).completeJson(eq("COMPARAISON_ANALYSE"), anyString(), anyString(), anyInt());
+        verify(aiService, never()).completeJson(eq("COMPARAISON_ANALYSE"), anyString(), anyString(), anyInt(), anyBoolean());
         assertEquals(NeighborComparisonResponse.STATUT_CONFIRME, resp.getStatut());
         assertTrue(resp.getAlternatives().isEmpty());
         assertEquals("Aucun code voisin crédible trouvé.", resp.getMessage());
@@ -149,9 +149,9 @@ class ComparisonServiceTest {
     @DisplayName("Alternative PLUS_PLAUSIBLE placée en premier, statut A_VERIFIER, sans remplacer le code retenu")
     void plusPlausible_enTeteSansRemplacement() {
         stubAromeData();
-        when(aiService.completeJson(eq("COMPARAISON_CANDIDATS"), anyString(), anyString(), anyInt()))
+        when(aiService.completeJson(eq("COMPARAISON_CANDIDATS"), anyString(), anyString(), anyInt(), eq(true)))
                 .thenReturn("{\"candidates\": [\"210610\", \"330210\"]}");
-        when(aiService.completeJson(eq("COMPARAISON_ANALYSE"), anyString(), anyString(), anyInt()))
+        when(aiService.completeJson(eq("COMPARAISON_ANALYSE"), anyString(), anyString(), anyInt(), eq(false)))
                 .thenReturn("""
                         {
                           "codeRetenuPlusSolide": "210690",
@@ -175,9 +175,9 @@ class ComparisonServiceTest {
     @DisplayName("Plusieurs codes retenus : indique le code retenu le plus solide")
     void plusieursCodesRetenus_indiqueLePlusSolide() {
         stubAromeData();
-        when(aiService.completeJson(eq("COMPARAISON_CANDIDATS"), anyString(), anyString(), anyInt()))
+        when(aiService.completeJson(eq("COMPARAISON_CANDIDATS"), anyString(), anyString(), anyInt(), eq(true)))
                 .thenReturn("{\"candidates\": [\"210610\"]}");
-        when(aiService.completeJson(eq("COMPARAISON_ANALYSE"), anyString(), anyString(), anyInt()))
+        when(aiService.completeJson(eq("COMPARAISON_ANALYSE"), anyString(), anyString(), anyInt(), eq(false)))
                 .thenReturn("""
                         {
                           "codeRetenuPlusSolide": "330210",

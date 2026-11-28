@@ -215,25 +215,39 @@ public class OpenAiService implements AiProvider {
 
     @Override
     public String completeJson(String titre, String systemPrompt, String userPrompt, int maxTokens) {
+        return completeJson(titre, systemPrompt, userPrompt, maxTokens, false);
+    }
+
+    @Override
+    public String completeJson(String titre, String systemPrompt, String userPrompt, int maxTokens, boolean allowFastModel) {
         if (apiKey == null || apiKey.isBlank()) {
             log.error("Clé API OpenAI non configurée");
             return "";
         }
+
+        boolean useFastModel = allowFastModel
+                && !fastModelDisabled
+                && fastModel != null && !fastModel.isBlank()
+                && !fastModel.equals(model);
+        String effectiveModel = useFastModel ? fastModel : model;
+        double effectivePriceInput = useFastModel ? fastPriceInputPerMillion : priceInputPerMillion;
+        double effectivePriceOutput = useFastModel ? fastPriceOutputPerMillion : priceOutputPerMillion;
 
         HttpHeaders httpHeaders = new HttpHeaders();
         httpHeaders.add("Authorization", "Bearer " + apiKey);
         httpHeaders.add("Content-Type", "application/json");
 
         Map<String, Object> requestBody = new HashMap<>();
-        requestBody.put("model", model);
+        requestBody.put("model", effectiveModel);
         requestBody.put("messages", new Object[]{
                 Map.of("role", "system", "content", systemPrompt),
                 Map.of("role", "user", "content", userPrompt)
         });
-        if (isReasoningModel(model)) {
+        if (isReasoningModel(effectiveModel)) {
             requestBody.put("max_completion_tokens", Math.max(maxTokens * 4, 2048));
-            if (reasoningEffort != null && !reasoningEffort.isBlank()) {
-                requestBody.put("reasoning_effort", reasoningEffort.toLowerCase());
+            String effectiveEffort = useFastModel ? fastReasoningEffort : reasoningEffort;
+            if (effectiveEffort != null && !effectiveEffort.isBlank()) {
+                requestBody.put("reasoning_effort", effectiveEffort.toLowerCase());
             }
         } else {
             requestBody.put("max_tokens", maxTokens);
@@ -266,13 +280,18 @@ public class OpenAiService implements AiProvider {
             int promptTokens = rootNode.path("usage").path("prompt_tokens").asInt();
             int completionTokens = rootNode.path("usage").path("completion_tokens").asInt();
             int totalTokens = rootNode.path("usage").path("total_tokens").asInt();
-            double tokenCostUsd = (promptTokens * priceInputPerMillion + completionTokens * priceOutputPerMillion) / 1_000_000;
+            double tokenCostUsd = (promptTokens * effectivePriceInput + completionTokens * effectivePriceOutput) / 1_000_000;
 
             UsageInfo usageInfo = new UsageInfo(totalTokens, baseRequestPrice, promptTokens, completionTokens, tokenCostUsd);
             currentUsage.set(UsageInfo.accumulate(currentUsage.get(), usageInfo));
-            log.debug("{}, Modèle: {}, Tokens: {}, Coût: {}", titre, model, totalTokens, tokenCostUsd);
+            log.debug("{}, Modèle: {}, Tokens: {}, Coût: {}", titre, effectiveModel, totalTokens, tokenCostUsd);
             return assistantMessage;
         } catch (Exception e) {
+            if (useFastModel && isModelNotFoundError(e)) {
+                fastModelDisabled = true;
+                log.warn("Modèle rapide '{}' indisponible (404/déprécié) sur {} — repli sur '{}'", fastModel, titre, model);
+                return completeJson(titre, systemPrompt, userPrompt, maxTokens, false);
+            }
             log.error("Erreur lors de la requête OpenAI ({}): {}", titre, e.getMessage());
             throw new AiProviderException("Erreur OpenAI: " + e.getMessage(), e);
         }

@@ -138,7 +138,14 @@ public class AiService {
      * Exécute un appel JSON libre sur le modèle principal du provider actif.
      */
     public String completeJson(String titre, String systemPrompt, String userPrompt, int maxTokens) {
-        return getActiveProvider().completeJson(titre, systemPrompt, userPrompt, maxTokens);
+        return completeJson(titre, systemPrompt, userPrompt, maxTokens, false);
+    }
+
+    /**
+     * Exécute un appel JSON libre, en autorisant le modèle rapide si {@code allowFastModel} vaut true.
+     */
+    public String completeJson(String titre, String systemPrompt, String userPrompt, int maxTokens, boolean allowFastModel) {
+        return getActiveProvider().completeJson(titre, systemPrompt, userPrompt, maxTokens, allowFastModel);
     }
 
     /**

@@ -132,13 +132,14 @@ public class ComparisonService {
             return buildEmptyResponse(trimmedTerm, normZone, retainedSummaries, MSG_NO_ALTERNATIVE);
         }
 
-        // Temps 2 : assembler libellés officiels + notes légales de chapitres/sections puis rédiger la comparaison
+        // Temps 2 : assembler libellés officiels + notes légales de chapitres/sections puis rédiger la comparaison (modèle principal)
         String legalContext = buildLegalContext(normZone, retainedSummaries, validatedCandidates);
         String rawAnalysis = aiService.completeJson(
                 "COMPARAISON_ANALYSE",
                 STEP2_SYSTEM_PROMPT,
                 buildStep2UserPrompt(trimmedTerm, retainedSummaries, validatedCandidates, legalContext),
-                MAX_TOKENS_STEP2
+                MAX_TOKENS_STEP2,
+                false
         );
 
         NeighborComparisonResponse response = parseAndFinalize(
@@ -163,7 +164,8 @@ public class ComparisonService {
         }
         userPrompt.append("\nPropose jusqu'à 3 codes SH6 (6 chiffres) concurrents ou voisins susceptibles de créer un doute de classement.");
 
-        String raw = aiService.completeJson("COMPARAISON_CANDIDATS", STEP1_SYSTEM_PROMPT, userPrompt.toString(), MAX_TOKENS_STEP1);
+        // Mode hybride : Temps 1 sur modèle rapide (repli auto sur modèle principal si indisponible)
+        String raw = aiService.completeJson("COMPARAISON_CANDIDATS", STEP1_SYSTEM_PROMPT, userPrompt.toString(), MAX_TOKENS_STEP1, true);
         return parseCandidateCodes(raw);
     }
 
