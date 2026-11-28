@@ -88,7 +88,9 @@ export class OrganizationCreditsService implements OnDestroy {
 
     const cost = endpoint.includes('positions10')
       ? 15
-      : (endpoint.includes('positions6') ? 10 : 0);
+      : (endpoint.includes('positions6')
+        ? 10
+        : (endpoint.includes('comparer') ? 5 : 0));
 
     this.optimisticVersion++;
 

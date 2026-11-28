@@ -40,6 +40,8 @@ public class QuotaService {
     private int creditsPositions10;
     @Value("${credits.positions6:10}")
     private int creditsPositions6;
+    @Value("${credits.compare:5}")
+    private int creditsCompare;
     @Value("${credits.decode-p10:5}")
     private int creditsDecodep10;
     @Value("${credits.decode:2}")

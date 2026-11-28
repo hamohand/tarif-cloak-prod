@@ -181,6 +181,64 @@ public class AnthropicService implements AiProvider {
         }
     }
 
+    @Override
+    public String completeJson(String titre, String systemPrompt, String userPrompt, int maxTokens) {
+        if (apiKey == null || apiKey.isBlank()) {
+            log.error("Clé API Anthropic non configurée");
+            return "";
+        }
+
+        HttpHeaders httpHeaders = new HttpHeaders();
+        httpHeaders.add("x-api-key", apiKey);
+        httpHeaders.add("Content-Type", "application/json");
+        httpHeaders.add("anthropic-version", "2023-06-01");
+
+        Map<String, Object> requestBody = new HashMap<>();
+        requestBody.put("model", model);
+        requestBody.put("system", systemPrompt);
+        requestBody.put("messages", new Object[]{
+                Map.of("role", "user", "content", userPrompt)
+        });
+        requestBody.put("max_tokens", maxTokens);
+        requestBody.put("temperature", temperature);
+
+        String body;
+        try {
+            body = objectMapper.writeValueAsString(requestBody);
+        } catch (Exception e) {
+            log.error("Erreur lors de la sérialisation JSON ({})", titre, e);
+            return "";
+        }
+
+        try {
+            ResponseEntity<String> response = restTemplate.exchange(
+                    apiUrl,
+                    HttpMethod.POST,
+                    new HttpEntity<>(body, httpHeaders),
+                    String.class
+            );
+            if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
+                log.error("Erreur API Anthropic ({}) - Status: {}", titre, response.getStatusCode());
+                return "";
+            }
+            JsonNode rootNode = objectMapper.readTree(response.getBody());
+            JsonNode contentNode = rootNode.path("content");
+            if (contentNode.isArray() && !contentNode.isEmpty()) {
+                String cleanedMessage = cleanJsonResponse(contentNode.get(0).path("text").asText());
+                int inputTokens = rootNode.path("usage").path("input_tokens").asInt(0);
+                int outputTokens = rootNode.path("usage").path("output_tokens").asInt(0);
+                double tokenCostUsd = (inputTokens * priceInputPerMillion + outputTokens * priceOutputPerMillion) / 1_000_000.0;
+                UsageInfo usageInfo = new UsageInfo(inputTokens + outputTokens, baseRequestPrice, inputTokens, outputTokens, tokenCostUsd);
+                currentUsage.set(UsageInfo.accumulate(currentUsage.get(), usageInfo));
+                return cleanedMessage;
+            }
+            return "";
+        } catch (Exception e) {
+            log.error("Erreur lors de la requête Anthropic ({}): {}", titre, e.getMessage());
+            throw new AiProviderException("Erreur Anthropic: " + e.getMessage(), e);
+        }
+    }
+
     private static boolean isModelNotFoundError(Exception e) {
         if (e instanceof org.springframework.web.client.HttpClientErrorException.NotFound) {
             return true;

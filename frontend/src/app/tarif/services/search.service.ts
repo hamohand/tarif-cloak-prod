@@ -64,6 +64,35 @@ export interface DecodeBatchItem {
   error: string | null;
 }
 
+export interface RetainedCodeSummary {
+  code: string;
+  formattedCode: string;
+  description: string;
+  plusSolide: boolean;
+}
+
+export interface NeighborAlternative {
+  code: string;
+  formattedCode: string;
+  description: string;
+  verdict: 'ECARTE' | 'AUSSI_PLAUSIBLE' | 'PLUS_PLAUSIBLE';
+  raison: string;
+  source: string;
+  question: string | null;
+  precisionSuggestion: string | null;
+}
+
+export interface NeighborComparisonResponse {
+  termeRecherche: string;
+  zone: string;
+  statut: 'CONFIRME' | 'A_VERIFIER';
+  synthese: string;
+  codeRetenuPlusSolide: string | null;
+  codesRetenus: RetainedCodeSummary[];
+  alternatives: NeighborAlternative[];
+  message: string | null;
+}
+
 export class ApiSearchError extends Error {
   constructor(message: string, public readonly status: number) {
     super(message);
@@ -245,6 +274,24 @@ export class SearchService {
         }
         return body;
       }),
+      catchError(err => this.handleError(err))
+    );
+  }
+
+  /**
+   * Contre-vérification comparative (« Comparer avec les codes voisins », 5 crédits, comptes connectés).
+   */
+  compareNeighbors(
+    termeRecherche: string,
+    zone: string,
+    codesRetenus: string[]
+  ): Observable<NeighborComparisonResponse> {
+    return this.http.post<NeighborComparisonResponse>(`${this.apiUrl}/comparer`, {
+      termeRecherche,
+      zone,
+      codesRetenus
+    }).pipe(
+      tap(() => this.orgCredits.consumeOptimistic('/recherche/comparer')),
       catchError(err => this.handleError(err))
     );
   }

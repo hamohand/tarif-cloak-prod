@@ -213,6 +213,71 @@ public class OpenAiService implements AiProvider {
         }
     }
 
+    @Override
+    public String completeJson(String titre, String systemPrompt, String userPrompt, int maxTokens) {
+        if (apiKey == null || apiKey.isBlank()) {
+            log.error("Clé API OpenAI non configurée");
+            return "";
+        }
+
+        HttpHeaders httpHeaders = new HttpHeaders();
+        httpHeaders.add("Authorization", "Bearer " + apiKey);
+        httpHeaders.add("Content-Type", "application/json");
+
+        Map<String, Object> requestBody = new HashMap<>();
+        requestBody.put("model", model);
+        requestBody.put("messages", new Object[]{
+                Map.of("role", "system", "content", systemPrompt),
+                Map.of("role", "user", "content", userPrompt)
+        });
+        if (isReasoningModel(model)) {
+            requestBody.put("max_completion_tokens", Math.max(maxTokens * 4, 2048));
+            if (reasoningEffort != null && !reasoningEffort.isBlank()) {
+                requestBody.put("reasoning_effort", reasoningEffort.toLowerCase());
+            }
+        } else {
+            requestBody.put("max_tokens", maxTokens);
+            requestBody.put("temperature", temperature);
+        }
+        requestBody.put("response_format", Map.of("type", "json_object"));
+
+        String body;
+        try {
+            body = objectMapper.writeValueAsString(requestBody);
+        } catch (Exception e) {
+            log.error("Erreur lors de la sérialisation JSON ({})", titre, e);
+            return "";
+        }
+
+        try {
+            ResponseEntity<String> response = restTemplate.exchange(
+                    apiUrl,
+                    HttpMethod.POST,
+                    new HttpEntity<>(body, httpHeaders),
+                    String.class
+            );
+            if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
+                log.error("Erreur API OpenAI ({}) - Status: {}", titre, response.getStatusCode());
+                return "";
+            }
+            JsonNode rootNode = objectMapper.readTree(response.getBody());
+            String assistantMessage = rootNode.path("choices").get(0).path("message").path("content").asText();
+
+            int promptTokens = rootNode.path("usage").path("prompt_tokens").asInt();
+            int completionTokens = rootNode.path("usage").path("completion_tokens").asInt();
+            int totalTokens = rootNode.path("usage").path("total_tokens").asInt();
+            double tokenCostUsd = (promptTokens * priceInputPerMillion + completionTokens * priceOutputPerMillion) / 1_000_000;
+
+            UsageInfo usageInfo = new UsageInfo(totalTokens, baseRequestPrice, promptTokens, completionTokens, tokenCostUsd);
+            currentUsage.set(UsageInfo.accumulate(currentUsage.get(), usageInfo));
+            log.debug("{}, Modèle: {}, Tokens: {}, Coût: {}", titre, model, totalTokens, tokenCostUsd);
+            return assistantMessage;
+        } catch (Exception e) {
+            log.error("Erreur lors de la requête OpenAI ({}): {}", titre, e.getMessage());
+            throw new AiProviderException("Erreur OpenAI: " + e.getMessage(), e);
+        }
+    }
+
     private static boolean isModelNotFoundError(Exception e) {
         if (e instanceof org.springframework.web.client.HttpClientErrorException.NotFound) {
             return true;

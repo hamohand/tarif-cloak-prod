@@ -171,6 +171,7 @@ ollama:
 credits:
   positions10: ${CREDITS_POSITIONS10:15}   # Recherche Position10 (avec IA)
   positions6:  ${CREDITS_POSITIONS6:10}    # Recherche HS-code Position6 (avec IA)
+  compare:     ${CREDITS_COMPARE:5}        # Comparaison avec les codes voisins (avec IA)
   decode-p10:  ${CREDITS_DECODE_P10:5}     # Décodage inverse P10 (sans IA)
   decode:      ${CREDITS_DECODE:2}         # Décodage inverse HS (sans IA)
   default:     ${CREDITS_DEFAULT:1}        # Autres endpoints

@@ -2,6 +2,7 @@ package com.tarif.search.config;
 
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tarif.search.dto.NeighborComparisonResponse;
 import com.tarif.search.model.Position;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.cache.RedisCacheManagerBuilderCustomizer;
@@ -29,6 +30,7 @@ import java.util.List;
 public class CacheConfig implements CachingConfigurer {
 
     public static final String AI_SEARCH_RESULTS_CACHE = "aiSearchResults";
+    public static final String AI_COMPARISON_RESULTS_CACHE = "aiComparisonResults";
 
     @Bean
     public RedisCacheManagerBuilderCustomizer redisCacheManagerBuilderCustomizer() {
@@ -43,7 +45,18 @@ public class CacheConfig implements CachingConfigurer {
                 .serializeKeysWith(RedisSerializationContext.SerializationPair.fromSerializer(new StringRedisSerializer()))
                 .serializeValuesWith(RedisSerializationContext.SerializationPair.fromSerializer(positionListSerializer));
 
-        return builder -> builder.withCacheConfiguration(AI_SEARCH_RESULTS_CACHE, searchCacheConfig);
+        Jackson2JsonRedisSerializer<NeighborComparisonResponse> comparisonSerializer =
+                new Jackson2JsonRedisSerializer<>(mapper, NeighborComparisonResponse.class);
+
+        RedisCacheConfiguration comparisonCacheConfig = RedisCacheConfiguration.defaultCacheConfig()
+                .entryTtl(Duration.ofHours(24))
+                .disableCachingNullValues()
+                .serializeKeysWith(RedisSerializationContext.SerializationPair.fromSerializer(new StringRedisSerializer()))
+                .serializeValuesWith(RedisSerializationContext.SerializationPair.fromSerializer(comparisonSerializer));
+
+        return builder -> builder
+                .withCacheConfiguration(AI_SEARCH_RESULTS_CACHE, searchCacheConfig)
+                .withCacheConfiguration(AI_COMPARISON_RESULTS_CACHE, comparisonCacheConfig);
     }
 
     @Override

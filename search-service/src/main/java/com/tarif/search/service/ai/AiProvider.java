@@ -27,6 +27,14 @@ public interface AiProvider {
     }
 
     /**
+     * Envoie une requête JSON libre avec prompt système et utilisateur personnalisés,
+     * toujours sur le modèle principal (utilisé par la contre-vérification comparative).
+     */
+    default String completeJson(String titre, String systemPrompt, String userPrompt, int maxTokens) {
+        throw new UnsupportedOperationException("completeJson non implémenté pour ce provider");
+    }
+
+    /**
      * Récupère les informations d'utilisation de la dernière requête.
      */
     UsageInfo getLastUsageInfo();

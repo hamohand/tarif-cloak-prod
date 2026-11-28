@@ -135,6 +135,13 @@ public class AiService {
     }
 
     /**
+     * Exécute un appel JSON libre sur le modèle principal du provider actif.
+     */
+    public String completeJson(String titre, String systemPrompt, String userPrompt, int maxTokens) {
+        return getActiveProvider().completeJson(titre, systemPrompt, userPrompt, maxTokens);
+    }
+
+    /**
      * Récupère les informations d'utilisation du provider actif.
      */
     public UsageInfo getCurrentUsage() {

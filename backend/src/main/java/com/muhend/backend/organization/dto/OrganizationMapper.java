@@ -31,6 +31,8 @@ public class OrganizationMapper {
     private int creditsPositions10;
     @Value("${credits.positions6:10}")
     private int creditsPositions6;
+    @Value("${credits.compare:5}")
+    private int creditsCompare;
     @Value("${credits.decode-p10:5}")
     private int creditsDecodep10;
     @Value("${credits.decode:2}")
@@ -174,6 +176,8 @@ public class OrganizationMapper {
                 return creditsPositions10;
             if (ep.contains("positions6"))
                 return creditsPositions6;
+            if (ep.contains("comparer"))
+                return creditsCompare;
             if (ep.contains("decode-p10"))
                 return creditsDecodep10;
             if (ep.contains("decode"))
