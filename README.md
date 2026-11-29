@@ -198,7 +198,7 @@ Le rôle `DESACTIVE` est créé automatiquement au démarrage du backend s'il ma
 ```bash
 git clone https://github.com/hamohand/tarif-cloak-prod.git tci
 cd tci
-git checkout saas-dz-ue   # ou saas-conference / dz-localization
+git checkout dz-localization   # ou saas-dz-ue pour le SaaS Cloud
 ```
 
 ### 2. Créer le fichier `.env`
@@ -225,7 +225,7 @@ docker compose up -d --build
 # Profils optionnels : --profile keycloak | --profile mailpit | --profile proxy
 ```
 
-Branches actives du dépôt : `saas-dz-ue` (SaaS DZ+UE), `saas-conference` (démo conférence), `dz-localization` (Box locale sur site).
+Branches actives du dépôt : `saas-dz-ue` (SaaS Cloud DZ+UE) et `dz-localization` (Édition Locale / Box sur site).
 
 ### 4. Accéder à l'application
 

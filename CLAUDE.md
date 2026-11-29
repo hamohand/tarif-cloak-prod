@@ -30,16 +30,14 @@ tci/
 └── .env / .env.local         # Configuration locale (ignorés par Git)
 ```
 
-## Les 3 branches actives du projet
+## Les 2 branches actives du projet
 
-L'ancienne distinction `prod` / `staging` est abandonnée (son historique reste figé dans `main` et les tags `archive/*`). Le dépôt ne s'articule plus qu'autour de **3 branches**, chacune pilotée par un unique `docker-compose.yml` et un unique `.env` :
+L'ancienne distinction `prod` / `staging` (et l'ancienne branche `saas-conference`) sont archivées dans les tags `archive/*`. Le dépôt s'articule désormais autour de **2 branches** :
 
 | Branche | Rôle | Particularités |
 | --- | --- | --- |
-| **`saas-dz-ue`** | **SaaS Cloud standard (`DZ` + `UE`)** | Nomenclatures DZ (P10 enrichi DGD) + UE 2026 (NC8), comparateur `DZ ↔ UE`, double marché `DA` (Chargily) / `EUR` (Stripe) + repli facture, devis publics, quotas visiteurs Internet stricts. |
-| **`saas-conference`** | **SaaS Conférence / Démo publique** | Identique à `saas-dz-ue`, avec quotas visiteurs et limites de débit relevés par défaut pour supporter le Wi-Fi NAT partagé d'une salle de conférence et URL Chargily de test par défaut. |
-| **`dz-localization`** | **Box Locale historique (Keycloak)** | Ancienne branche Box 6 conteneurs avec Keycloak local et Let's Encrypt DNS-01. |
-| **Édition Locale unifiée** (`-Local`) | **Box / Poste Local 4 conteneurs** | Intégrée dans le code principal via `docker-compose.local.yml` (`SPRING_PROFILES_ACTIVE=local`, `AUTH_MODE=local`, `MESSAGING_MODE=http`, Flyway `V42`–`V44`) : 4 conteneurs (`app-db`, `backend`, `search-service`, `frontend`), JWT HS256 + `local_users`, batch PostgreSQL `local_batch_jobs`, polices WOFF2 locales, Ollama Windows/WSL2 ou OpenAI/Anthropic. |
+| **`saas-dz-ue`** | **SaaS Cloud (`DZ` + `UE`)** | Nomenclatures DZ (P10 enrichi DGD) + UE 2026 (NC8), comparateur `DZ ↔ UE`, double marché `DA` (Chargily) / `EUR` (Stripe) + virement, devis publics, Keycloak dédié (`tci-realm`), quotas visiteurs Internet stricts. |
+| **`dz-localization`** *(branche active)* | **Édition Locale / Box sur site** | Déploiement autonome via `docker-compose.local.yml` (`SPRING_PROFILES_ACTIVE=local`, `AUTH_MODE=local`, `MESSAGING_MODE=http`, Flyway `V42`–`V45`) : 4 conteneurs (`app-db`, `backend`, `search-service`, `frontend`), JWT HS256 + `local_users`, licence `Ed25519` hors-ligne, packs de crédits prépayés, batch PostgreSQL `local_batch_jobs`, polices WOFF2 locales, Ollama Windows/WSL2 ou OpenAI/Anthropic. |
 
 ## Commandes clés
 
@@ -59,9 +57,9 @@ docker compose config -q
 docker compose logs -f backend
 docker compose logs -f search-service
 
-# Changer d'édition SaaS (ex. passer en mode conférence puis revenir au SaaS standard)
-git checkout saas-conference && docker compose up -d --build
-git checkout saas-dz-ue && docker compose up -d --build
+# Basculer entre les 2 éditions actives (SaaS Cloud vs Édition Locale)
+git checkout dz-localization && .\start.bat -Local -Build
+git checkout saas-dz-ue && .\start.bat -Build
 
 # Sauvegarde PostgreSQL
 ./scripts/backup-db.sh
