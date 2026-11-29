@@ -5,9 +5,11 @@ import com.muhend.backend.email.service.EmailService;
 import com.muhend.backend.invoice.service.InvoiceService;
 import com.muhend.backend.organization.dto.OrganizationDto;
 import com.muhend.backend.organization.dto.OrganizationMapper;
+import com.muhend.backend.organization.model.BillingPeriod;
 import com.muhend.backend.organization.model.Organization;
 import com.muhend.backend.organization.repository.OrganizationRepository;
 import com.muhend.backend.organization.repository.OrganizationUserRepository;
+import com.muhend.backend.pricing.dto.PricingPlanDto;
 import com.muhend.backend.pricing.service.PricingPlanService;
 import com.muhend.backend.usage.repository.UsageLogRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,7 +19,10 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -56,9 +61,10 @@ class PlanChangeServiceTest {
         when(organizationRepository.findById(1L)).thenReturn(Optional.of(organization));
         when(organizationRepository.save(any(Organization.class))).thenAnswer(i -> i.getArgument(0));
         when(usageLogRepository.deleteByOrganizationId(1L)).thenReturn(5);
+        when(quotaAlertRepository.deleteByOrganizationId(1L)).thenReturn(2);
         OrganizationDto dto = new OrganizationDto();
         dto.setMonthlyQuota(100);
-        when(organizationMapper.toDto(any(Organization.class))).thenReturn(dto);
+        when(organizationMapper.toDtoWithUserCount(any(Organization.class))).thenReturn(dto);
 
         LocalDate today = LocalDate.now();
         OrganizationDto result = planChangeService.resetPlan(1L);
@@ -70,15 +76,58 @@ class PlanChangeServiceTest {
         // Essai réactivé
         assertFalse(organization.getTrialPermanentlyExpired());
         assertNotNull(organization.getTrialExpiresAt());
+        assertEquals(1, organization.getTrialRenewCount());
 
-        // Logs effacés
+        // Logs et alertes effacés
         verify(usageLogRepository).deleteByOrganizationId(1L);
+        verify(quotaAlertRepository).deleteByOrganizationId(1L);
 
         // Sauvegarde et réactivation des collaborateurs
         verify(organizationRepository).save(organization);
         verify(collaboratorService).reactivateAllCollaborators(organization);
+        verify(organizationMapper).toDtoWithUserCount(organization);
+
+        // Un second renouvellement doit incrémenter le compteur
+        planChangeService.resetPlan(1L);
+        assertEquals(2, organization.getTrialRenewCount());
 
         assertNotNull(result);
+    }
+
+    @Test
+    void testResetPlan_WithTrialPlanDays_ShouldUsePlanDuration() {
+        organization.setPricingPlanId(10L);
+        PricingPlanDto trialPlan = new PricingPlanDto();
+        trialPlan.setId(10L);
+        trialPlan.setPricePerMonth(BigDecimal.ZERO);
+        trialPlan.setTrialPeriodDays(14);
+
+        when(organizationRepository.findById(1L)).thenReturn(Optional.of(organization));
+        when(pricingPlanService.getPricingPlanById(10L)).thenReturn(trialPlan);
+        when(organizationRepository.save(any(Organization.class))).thenAnswer(i -> i.getArgument(0));
+        when(organizationMapper.toDtoWithUserCount(any(Organization.class))).thenReturn(new OrganizationDto());
+
+        LocalDate today = LocalDate.now();
+        planChangeService.resetPlan(1L);
+
+        assertEquals(today, organization.getMonthlyPlanStartDate());
+        assertEquals(today.plusDays(14), organization.getMonthlyPlanEndDate());
+        assertEquals(1, organization.getTrialRenewCount());
+    }
+
+    @Test
+    void testResetPlan_WithPaidPlan_ShouldThrowIllegalStateException() {
+        organization.setPricingPlanId(20L);
+        PricingPlanDto paidPlan = new PricingPlanDto();
+        paidPlan.setId(20L);
+        paidPlan.setPricePerMonth(BigDecimal.valueOf(29));
+
+        when(organizationRepository.findById(1L)).thenReturn(Optional.of(organization));
+        when(pricingPlanService.getPricingPlanById(20L)).thenReturn(paidPlan);
+
+        assertThrows(IllegalStateException.class, () -> planChangeService.resetPlan(1L));
+        verify(organizationRepository, never()).save(any());
+        verify(usageLogRepository, never()).deleteByOrganizationId(any());
     }
 
     @Test
@@ -92,5 +141,134 @@ class PlanChangeServiceTest {
         verify(organizationRepository, never()).save(any());
         verify(usageLogRepository, never()).deleteByOrganizationId(any());
         verify(collaboratorService, never()).reactivateAllCollaborators(any());
+    }
+
+    @Test
+    void testCanOrganizationMakeRequests_CustomQuotaHigherThanPlan_ShouldAllow() {
+        organization.setEnabled(true);
+        organization.setPricingPlanId(5L);
+        organization.setMonthlyQuota(500);
+        when(usageLogRepository.findByOrganizationIdAndTimestampBetween(eq(1L), any(), any())).thenReturn(List.of());
+        when(organizationMapper.computeCredits(any())).thenReturn(300L);
+
+        assertTrue(planChangeService.canOrganizationMakeRequests(organization));
+    }
+
+    @Test
+    void testCanOrganizationMakeRequests_CustomQuotaNullUnlimited_ShouldAllow() {
+        organization.setEnabled(true);
+        organization.setPricingPlanId(5L);
+        organization.setMonthlyQuota(null);
+
+        assertTrue(planChangeService.canOrganizationMakeRequests(organization));
+    }
+
+    @Test
+    void testCanOrganizationMakeRequests_CustomQuotaLowerThanPlan_ShouldBlock() {
+        organization.setEnabled(true);
+        organization.setPricingPlanId(5L);
+        organization.setMonthlyQuota(50);
+        when(usageLogRepository.findByOrganizationIdAndTimestampBetween(eq(1L), any(), any())).thenReturn(List.of());
+        when(organizationMapper.computeCredits(any())).thenReturn(50L);
+
+        assertFalse(planChangeService.canOrganizationMakeRequests(organization));
+    }
+
+    @Test
+    void testIsTrialExpired_WhenDateExpiredEvenWithRemainingQuota_ShouldReturnTrue() {
+        organization.setTrialExpiresAt(LocalDateTime.now().minusDays(1));
+        organization.setMonthlyQuota(500);
+
+        assertTrue(planChangeService.isTrialExpired(organization));
+        verify(organizationRepository, never()).save(any());
+    }
+
+    @Test
+    void testIsTrialExpired_WhenQuotaIncreasedAboveUsageAndDateFuture_ShouldReactivateAndReturnFalse() {
+        organization.setTrialExpiresAt(LocalDateTime.now().plusDays(10));
+        organization.setTrialPermanentlyExpired(true);
+        organization.setMonthlyQuota(500);
+        when(usageLogRepository.findByOrganizationIdAndTimestampBetween(eq(1L), any(), any())).thenReturn(List.of());
+        when(organizationMapper.computeCredits(any())).thenReturn(200L);
+
+        assertFalse(planChangeService.isTrialExpired(organization));
+        assertFalse(organization.getTrialPermanentlyExpired());
+        verify(organizationRepository).save(organization);
+    }
+
+    @Test
+    void testActivatePlan_AnnualWithExplicitFirstDay_ShouldComputeOneYearRangeAndSendEmail() {
+        organization.setEmail("client@acme.fr");
+        PricingPlanDto plan = new PricingPlanDto();
+        plan.setId(5L);
+        plan.setName("Pro");
+        plan.setPricePerMonth(BigDecimal.valueOf(49));
+        plan.setPricePerYear(BigDecimal.valueOf(490));
+        plan.setMonthlyQuota(2000);
+
+        when(organizationRepository.findById(1L)).thenReturn(Optional.of(organization));
+        when(pricingPlanService.getPricingPlanById(5L)).thenReturn(plan);
+        when(organizationRepository.save(any(Organization.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(organizationMapper.toDtoWithUserCount(any(Organization.class))).thenAnswer(inv -> {
+            Organization saved = inv.getArgument(0);
+            OrganizationDto dto = new OrganizationDto();
+            dto.setId(saved.getId());
+            dto.setBillingPeriod(saved.getBillingPeriod());
+            dto.setSubscriptionStartDate(saved.getSubscriptionStartDate());
+            dto.setSubscriptionEndDate(saved.getSubscriptionEndDate());
+            return dto;
+        });
+
+        LocalDate start = LocalDate.of(2026, 3, 1);
+        OrganizationDto result = planChangeService.activatePlan(1L, 5L, BillingPeriod.ANNUAL, start, false, "TCI-2026-0009");
+
+        assertEquals(BillingPeriod.ANNUAL, result.getBillingPeriod());
+        assertEquals(LocalDate.of(2026, 3, 1), result.getSubscriptionStartDate());
+        assertEquals(LocalDate.of(2027, 2, 28), result.getSubscriptionEndDate());
+        assertEquals(LocalDate.of(2026, 3, 1), organization.getMonthlyPlanStartDate());
+        assertEquals(LocalDate.of(2026, 3, 31), organization.getMonthlyPlanEndDate());
+        assertEquals(2000, organization.getMonthlyQuota());
+        verify(emailService).sendPlanActivatedEmail(
+                eq("client@acme.fr"),
+                eq("Test Organization"),
+                eq("Pro"),
+                eq(BillingPeriod.ANNUAL),
+                eq(LocalDate.of(2026, 3, 1)),
+                eq(LocalDate.of(2027, 2, 28)),
+                eq(2000),
+                eq("TCI-2026-0009"));
+    }
+
+    @Test
+    void testCanOrganizationMakeRequests_WhenSubscriptionExpired_ShouldBlock() {
+        organization.setEnabled(true);
+        organization.setBillingPeriod(BillingPeriod.MONTHLY);
+        organization.setSubscriptionStartDate(LocalDate.now().minusMonths(1).minusDays(2));
+        organization.setSubscriptionEndDate(LocalDate.now().minusDays(1));
+        organization.setMonthlyPlanStartDate(organization.getSubscriptionStartDate());
+        organization.setMonthlyPlanEndDate(organization.getSubscriptionEndDate());
+
+        assertFalse(planChangeService.canOrganizationMakeRequests(organization));
+    }
+
+    @Test
+    void testCanOrganizationMakeRequests_AnnualPlanInMonth2_ShouldAdvanceSubCycleAndAllow() {
+        LocalDate start = LocalDate.now().minusMonths(1);
+        LocalDate annualEnd = start.plusYears(1).minusDays(1);
+        organization.setEnabled(true);
+        organization.setBillingPeriod(BillingPeriod.ANNUAL);
+        organization.setSubscriptionStartDate(start);
+        organization.setSubscriptionEndDate(annualEnd);
+        organization.setMonthlyPlanStartDate(start);
+        organization.setMonthlyPlanEndDate(LocalDate.now().minusDays(1));
+        organization.setMonthlyQuota(500);
+
+        when(organizationRepository.save(any(Organization.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(usageLogRepository.findByOrganizationIdAndTimestampBetween(eq(1L), any(), any())).thenReturn(List.of());
+        when(organizationMapper.computeCredits(any())).thenReturn(10L);
+
+        assertTrue(planChangeService.canOrganizationMakeRequests(organization));
+        assertFalse(organization.getMonthlyPlanEndDate().isBefore(LocalDate.now()));
+        verify(quotaAlertRepository).deleteByOrganizationId(1L);
     }
 }

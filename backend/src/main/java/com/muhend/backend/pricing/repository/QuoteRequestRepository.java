@@ -14,6 +14,14 @@ public interface QuoteRequestRepository extends JpaRepository<QuoteRequest, Long
     List<QuoteRequest> findByOrganizationIdOrderByCreatedAtDesc(Long organizationId);
     List<QuoteRequest> findAllByOrderByCreatedAtDesc();
     List<QuoteRequest> findByStatusOrderByCreatedAtDesc(QuoteRequest.QuoteStatus status);
+
+    List<QuoteRequest> findByPricingPlanIdIsNotNullOrderByCreatedAtDesc();
+    List<QuoteRequest> findByPricingPlanIdIsNullOrderByCreatedAtDesc();
+    List<QuoteRequest> findByStatusAndPricingPlanIdIsNotNullOrderByCreatedAtDesc(QuoteRequest.QuoteStatus status);
+    List<QuoteRequest> findByStatusAndPricingPlanIdIsNullOrderByCreatedAtDesc(QuoteRequest.QuoteStatus status);
+
+    long countByStatusAndPricingPlanIdIsNotNull(QuoteRequest.QuoteStatus status);
+    long countByStatusAndPricingPlanIdIsNull(QuoteRequest.QuoteStatus status);
     
     /**
      * Supprime toutes les demandes de devis d'une organisation.

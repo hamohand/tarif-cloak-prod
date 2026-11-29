@@ -21,7 +21,7 @@
       <div class="step-title">Traitement</div>
     </div>
     <div class="step-line"></div>
-    <div class="step" [class.active]="isSearchComplete" [class.completed]="isSaved">
+    <div class="step" [class.active]="isSearchComplete" [class.completed]="isSearchComplete">
       <div class="step-number">4</div>
       <div class="step-title">Résultats</div>
     </div>
@@ -34,6 +34,13 @@
       <div class="step-content">
         <h3>Importez votre fichier de données</h3>
         <p class="subtitle">Un produit par ligne, une seule colonne — aucun en-tête requis.</p>
+
+        <div class="search-mode-summary neumorphic-inset">
+          <span class="search-mode-title">Référentiel</span>
+          <strong class="summary-value">{{ selectedModeSummary }}</strong>
+          <span class="mode-cost-pill">{{ creditsPerArticle }} cr / art.</span>
+          <span class="summary-hint">Changez de référentiel dans la barre ci-dessus.</span>
+        </div>
 
         <div class="upload-area">
            <label for="file-upload" class="upload-label">
@@ -59,12 +66,6 @@
         @if(error) {
           <div class="error-alert mt-4">{{ error }}</div>
         }
-
-        <!-- TEST TEMPORAIRE — à supprimer après validation -->
-        <div class="test-bar">
-          <button class="btn-ghost btn-test" (click)="loadTestData()">🧪 Charger données de test</button>
-        </div>
-        <!-- FIN TEST -->
       </div>
     }
 
@@ -76,6 +77,31 @@
         <div class="file-summary neumorphic-inset">
           <div class="file-name"><strong>Fichier :</strong> {{ fileName }}</div>
           <div class="file-count"><strong>Articles détectés :</strong> {{ totalCount }}</div>
+          <div class="file-count"><strong>Coût estimé :</strong> {{ estimatedTotalCredits | number }} crédits</div>
+        </div>
+
+        <div class="search-mode-summary neumorphic-inset">
+          <span class="search-mode-title">Référentiel</span>
+          <strong class="summary-value">{{ selectedModeSummary }}</strong>
+          <span class="mode-cost-pill">{{ creditsPerArticle }} cr / art.</span>
+          <span class="summary-hint">Changez de référentiel dans la barre ci-dessus.</span>
+        </div>
+
+        <div class="batch-settings neumorphic-inset">
+          <div class="batch-settings-header">
+            <strong>Paramètres d'exécution</strong>
+            <span class="batch-settings-hint">0 à 2 s recommandé avec GPT-4.1, augmenter en cas de limite API</span>
+          </div>
+          <div class="batch-settings-fields">
+            <label class="batch-field">
+              <span>Articles par paquet (1–15)</span>
+              <input type="number" [(ngModel)]="batchSize" min="1" max="15" />
+            </label>
+            <label class="batch-field">
+              <span>Pause entre paquets (s)</span>
+              <input type="number" [(ngModel)]="delaySeconds" min="0" max="120" />
+            </label>
+          </div>
         </div>
 
         <div class="preview-section">
@@ -128,7 +154,7 @@
     @if(isLoading && !isSearchComplete) {
       <div class="step-content text-center processing-step">
         <h3>Traitement en cours...</h3>
-        <p class="subtitle">L'IA analyse vos articles. Cela peut prendre un certain temps selon la taille du lot.</p>
+        <p class="subtitle">Recherche <strong>{{ executedModeSummary }}</strong> en cours sur vos articles.</p>
         
         <div class="loader-container">
           <div class="spinner"></div>
@@ -143,6 +169,9 @@
             ({{ ((completedCount / totalCount) * 100) | number:'1.0-0' }}%)
           }
         </div>
+        @if(isWaitingBetweenBatches) {
+          <p class="batch-wait-indicator">Pause de {{ delaySeconds }} s avant le paquet suivant...</p>
+        }
       </div>
     }
 
@@ -154,80 +183,20 @@
             <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="#2DD4BF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
           </div>
           <h3>Recherche terminée avec succès !</h3>
-          <p>Tous les articles ont été analysés et les codes ont été générés.</p>
+          <p>Tous les articles ont été analysés en mode <strong>{{ executedModeSummary }}</strong>.</p>
         </div>
 
-        @if(selectionCount > 0) {
-          <div class="selection-notice">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-            <span><strong>{{ selectionCount }} article{{ selectionCount > 1 ? 's ont' : ' a' }} plusieurs codes possibles.</strong> Sélectionnez le bon code avant de télécharger.</span>
-          </div>
-        }
-
-        <div class="preview-section">
-          <button class="btn-ghost" (click)="toggleAfficheResultat()">
-            {{ showMoreResultat ? 'Masquer les résultats' : 'Voir / valider les résultats' }}
-          </button>
-
-          @if(showMoreResultat) {
-            <div class="table-container neumorphic-inset results-scroll">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Article</th>
-                    <th>Code HS</th>
-                    <th>Description</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  @for (art of lesarticles; track art; let i = $index) {
-                    <tr>
-                      <td>{{ art.article }}</td>
-                      @if (art.options && art.options.length > 1) {
-                        <td colspan="2">
-                          <div class="radio-group">
-                            @for (opt of art.options; track opt.code) {
-                              <label class="radio-option" [class.selected]="art.code === opt.code">
-                                <input type="radio"
-                                       [name]="'art-' + i"
-                                       [checked]="art.code === opt.code"
-                                       (change)="selectOption(i, opt)">
-                                <strong>{{ opt.code }}</strong>
-                                <span>{{ opt.description }}</span>
-                              </label>
-                            }
-                          </div>
-                        </td>
-                      } @else {
-                        <td><strong>{{ art.code }}</strong></td>
-                        <td>{{ art.description }}</td>
-                      }
-                    </tr>
-                  }
-                </tbody>
-              </table>
-            </div>
-          }
-        </div>
+        <!-- Tableau commun des listes (identique à la liste batch) -->
+        <app-list-answers-panel
+          [rows]="rows"
+          [mode]="executedEndpoint"
+          [zone]="executedZone"
+          [baseFileName]="baseFileName">
+        </app-list-answers-panel>
 
         <div class="action-bar centered mt-4">
-          <button class="cta-button primary" (click)="saveAndDownload()">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            Télécharger (sélection)
-          </button>
-          <button class="cta-button secondary-dl" (click)="saveAndDownloadAll()">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            Télécharger toutes les réponses
-          </button>
-          <button class="btn-secondary" (click)="lesarticles = []; fileName = ''; isSearchComplete = false; isSaved = false; completedCount = 0;">Nouveau fichier</button>
+          <button class="btn-secondary" (click)="reset()">Nouveau fichier</button>
         </div>
-
-        @if(isSaved) {
-          <div class="success-alert mt-4">
-            ✅ Le fichier a été téléchargé sous le nom <strong>{{ 'resultat-' + fileName.split('.')[0] + '.tsv' }}</strong>.
-          </div>
-        }
-
         @if(error) {
           <div class="error-alert mt-4">{{ error }}</div>
         }

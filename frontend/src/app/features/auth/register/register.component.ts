@@ -70,14 +70,14 @@ const EU_AND_INTL_COUNTRIES: CountryOption[] = [
                       [class.active]="currentMarket === 'DZ'"
                       (click)="selectMarket('DZ')">
                 <span class="market-title">🇩🇿 Algérie — Dinars (DA)</span>
-                <span class="market-sub">{{ providersStatus.chargilyConfigured ? 'CIB / Edahabia ou virement sur facture' : 'Virement sur facture (DA)' }}</span>
+                <span class="market-sub">{{ providersStatus.chargilyConfigured ? 'CIB / Edahabia ou virement bancaire' : 'Virement bancaire (DA)' }}</span>
               </button>
               <button type="button"
                       class="market-btn"
                       [class.active]="currentMarket === 'DEFAULT'"
                       (click)="selectMarket('DEFAULT')">
                 <span class="market-title">🇪🇺 Europe &amp; International — Euros (€)</span>
-                <span class="market-sub">{{ providersStatus.stripeConfigured ? 'Carte bancaire ou prélèvement SEPA' : 'Règlement par virement sur facture (€ HT)' }}</span>
+                <span class="market-sub">{{ providersStatus.stripeConfigured ? 'Carte bancaire ou prélèvement SEPA' : 'Virement bancaire (€ HT)' }}</span>
               </button>
             </div>
             <small class="form-hint">Toutes les nomenclatures (DZ ↔ UE) sont incluses quel que soit votre pays de facturation.</small>
@@ -245,8 +245,10 @@ const EU_AND_INTL_COUNTRIES: CountryOption[] = [
               <div class="pricing-info-bar">
                 @if (selectedPlan) {
                   <strong>Plan sélectionné : {{ selectedPlan.name }}</strong>
-                  @if (selectedPlan.pricePerMonth && selectedPlan.pricePerMonth > 0) {
-                    — {{ selectedPlan.pricePerMonth | number:'1.0-2' }} {{ formatPlanCurrency(selectedPlan) }}/mois (décodage &amp; comparaison illimités inclus)
+                  @if (preselectedPeriod === 'ANNUAL' && selectedPlan.pricePerYear && selectedPlan.pricePerYear > 0) {
+                    — 1 an · {{ selectedPlan.pricePerYear | number:'1.0-2' }} {{ formatPlanCurrency(selectedPlan) }}/an (décodage &amp; comparaison illimités inclus)
+                  } @else if (selectedPlan.pricePerMonth && selectedPlan.pricePerMonth > 0) {
+                    — {{ preselectedPeriod === 'MONTHLY' ? '1 mois · ' : '' }}{{ selectedPlan.pricePerMonth | number:'1.0-2' }} {{ formatPlanCurrency(selectedPlan) }}/mois (décodage &amp; comparaison illimités inclus)
                   } @else {
                     — Décodage &amp; Comparaison illimités + {{ selectedPlan.monthlyQuota | number }} crédits offerts
                   }
@@ -288,24 +290,8 @@ const EU_AND_INTL_COUNTRIES: CountryOption[] = [
     </div>
   `,
   styles: [`
-    /* ── Neumorphism Register ── */
-
     :host {
-      --neu-bg: #E0E5EC;
-      --neu-extruded: 8px 8px 16px rgba(163,177,198,0.6), -8px -8px 16px rgba(255,255,255,0.5);
-      --neu-extruded-sm: 4px 4px 8px rgba(163,177,198,0.6), -4px -4px 8px rgba(255,255,255,0.5);
-      --neu-inset: inset 6px 6px 10px rgba(163,177,198,0.6), inset -6px -6px 10px rgba(255,255,255,0.5);
-      --neu-inset-deep: inset 8px 8px 14px rgba(163,177,198,0.7), inset -8px -8px 14px rgba(255,255,255,0.6);
-      --neu-radius-container: 32px;
-      --neu-radius-button: 16px;
-      --neu-radius-inner: 12px;
-      --neu-accent: #6C63FF;
-      --neu-accent-hover: #5A52E0;
-      --neu-accent-danger: #E53E3E;
-      --neu-accent-secondary: #38B2AC;
-      --neu-text-primary: #3D4852;
-      --neu-text-muted: #6B7280;
-      --font-display: 'Poppins', 'Segoe UI', system-ui, sans-serif;
+      display: block;
     }
 
     .register-container {
@@ -318,18 +304,18 @@ const EU_AND_INTL_COUNTRIES: CountryOption[] = [
     }
 
     .register-card {
-      background: var(--neu-card-violet, linear-gradient(145deg, #EAE8F8, #DDDAF0));
+      background: var(--neu-card-bg);
       padding: 2.5rem;
       border-radius: var(--neu-radius-container);
       box-shadow: var(--neu-extruded);
-      border: none;
+      border: 1px solid rgba(255, 255, 255, 0.08);
       width: 100%;
       max-width: 720px;
     }
 
     h2 {
       font-family: var(--font-display);
-      color: var(--neu-text-primary);
+      color: var(--neu-text-heading);
       margin-bottom: 0.5rem;
       text-align: center;
       font-size: 1.6rem;
@@ -337,7 +323,7 @@ const EU_AND_INTL_COUNTRIES: CountryOption[] = [
     }
 
     p {
-      color: var(--neu-text-muted);
+      color: #94A3B8;
       margin-bottom: 2rem;
       text-align: center;
       font-size: 0.95rem;
@@ -350,9 +336,9 @@ const EU_AND_INTL_COUNTRIES: CountryOption[] = [
     }
 
     .form-section {
-      background: var(--neu-bg);
+      background: var(--neu-bg-dark);
       box-shadow: var(--neu-inset);
-      border: none;
+      border: 1px solid rgba(255, 255, 255, 0.06);
       border-radius: var(--neu-radius-button);
       padding: 1.5rem;
     }
@@ -360,7 +346,7 @@ const EU_AND_INTL_COUNTRIES: CountryOption[] = [
     .form-section h3 {
       margin: 0 0 1rem 0;
       font-family: var(--font-display);
-      color: var(--neu-text-primary);
+      color: var(--neu-text-heading);
       font-size: 1.15rem;
       font-weight: 600;
     }
@@ -441,7 +427,7 @@ const EU_AND_INTL_COUNTRIES: CountryOption[] = [
 
     select.form-control {
       appearance: none;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%236B7280' d='M6 8L1 3h10z'/%3E%3C/svg%3E");
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23CBD5E1' d='M6 8L1 3h10z'/%3E%3C/svg%3E");
       background-repeat: no-repeat;
       background-position: right 1rem center;
       padding-right: 2.5rem;
@@ -550,13 +536,13 @@ const EU_AND_INTL_COUNTRIES: CountryOption[] = [
     }
 
     .pricing-plan-select {
-      background: var(--neu-bg) !important;
+      background-color: #0D1421 !important;
       box-shadow: var(--neu-inset) !important;
-      color: var(--neu-text-primary) !important;
+      color: #F8FAFC !important;
       min-height: 44px !important;
-      padding: 0.5rem 1rem !important;
+      padding: 0.5rem 2.5rem 0.5rem 1rem !important;
       line-height: 1.5 !important;
-      border: none !important;
+      border: 1px solid rgba(255, 255, 255, 0.14) !important;
       border-radius: var(--neu-radius-inner) !important;
       font-size: 1rem !important;
       width: 100% !important;
@@ -564,8 +550,8 @@ const EU_AND_INTL_COUNTRIES: CountryOption[] = [
     }
 
     .pricing-plan-select option {
-      background: var(--neu-bg) !important;
-      color: var(--neu-text-primary) !important;
+      background-color: #0D1421 !important;
+      color: #F8FAFC !important;
       padding: 0.5rem !important;
     }
 
@@ -594,14 +580,15 @@ const EU_AND_INTL_COUNTRIES: CountryOption[] = [
 
     .btn-primary {
       background-color: var(--neu-accent);
-      color: #ffffff;
+      color: #0B0F19;
+      font-weight: 700;
       box-shadow: var(--neu-extruded-sm);
     }
 
     .btn-primary:hover:not(:disabled) {
       background-color: var(--neu-accent-hover);
-      box-shadow: 2px 2px 4px rgba(163,177,198,0.6), -2px -2px 4px rgba(255,255,255,0.5);
-      transform: translateY(1px);
+      box-shadow: var(--neu-extruded-hover);
+      transform: translateY(-1px);
     }
 
     .btn-primary:active:not(:disabled) {
@@ -760,6 +747,7 @@ export class RegisterComponent implements OnInit {
   readonly euCountries = EU_AND_INTL_COUNTRIES;
   private passwordFieldFirstFocus = false;
   private preselectedPlanId: number | null = null;
+  preselectedPeriod: 'MONTHLY' | 'ANNUAL' | null = null;
 
   get selectedPlan(): PricingPlan | undefined {
     const id = this.registerForm.get('pricingPlanId')?.value;
@@ -797,6 +785,10 @@ export class RegisterComponent implements OnInit {
         if (!Number.isNaN(parsed) && parsed > 0) {
           this.preselectedPlanId = parsed;
         }
+      }
+      const qPeriod = (params['period'] || '').toString().toUpperCase();
+      if (qPeriod === 'ANNUAL' || qPeriod === 'MONTHLY') {
+        this.preselectedPeriod = qPeriod as 'MONTHLY' | 'ANNUAL';
       }
       this.applyMarketSelection(this.currentMarket, true);
     });

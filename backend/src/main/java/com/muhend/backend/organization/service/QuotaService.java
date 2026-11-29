@@ -1,5 +1,6 @@
 package com.muhend.backend.organization.service;
 
+import com.muhend.backend.alert.repository.QuotaAlertRepository;
 import com.muhend.backend.organization.dto.OrganizationDto;
 import com.muhend.backend.organization.dto.OrganizationMapper;
 import com.muhend.backend.organization.dto.QuotaCheckResult;
@@ -32,11 +33,15 @@ public class QuotaService {
     private final UsageLogRepository usageLogRepository;
     private final PricingPlanService pricingPlanService;
     private final OrganizationMapper organizationMapper;
+    private final QuotaAlertRepository quotaAlertRepository;
+    private final CollaboratorService collaboratorService;
 
     @Value("${credits.positions10:15}")
     private int creditsPositions10;
     @Value("${credits.positions6:10}")
     private int creditsPositions6;
+    @Value("${credits.compare:5}")
+    private int creditsCompare;
     @Value("${credits.decode-p10:5}")
     private int creditsDecodep10;
     @Value("${credits.decode:2}")
@@ -47,11 +52,15 @@ public class QuotaService {
     public QuotaService(OrganizationRepository organizationRepository,
                         UsageLogRepository usageLogRepository,
                         PricingPlanService pricingPlanService,
-                        OrganizationMapper organizationMapper) {
+                        OrganizationMapper organizationMapper,
+                        QuotaAlertRepository quotaAlertRepository,
+                        CollaboratorService collaboratorService) {
         this.organizationRepository = organizationRepository;
         this.usageLogRepository = usageLogRepository;
         this.pricingPlanService = pricingPlanService;
         this.organizationMapper = organizationMapper;
+        this.quotaAlertRepository = quotaAlertRepository;
+        this.collaboratorService = collaboratorService;
     }
 
     /**
@@ -269,16 +278,52 @@ public class QuotaService {
      */
     @Transactional
     public OrganizationDto updateMonthlyQuota(Long organizationId, Integer monthlyQuota) {
+        if (monthlyQuota != null && monthlyQuota < 0) {
+            throw new IllegalArgumentException("Le quota mensuel ne peut pas être négatif");
+        }
+
         Organization organization = organizationRepository.findById(organizationId)
                 .orElseThrow(
                         () -> new IllegalArgumentException("Organisation non trouvée avec l'ID: " + organizationId));
 
         organization.setMonthlyQuota(monthlyQuota);
+
+        LocalDateTime periodStart;
+        LocalDateTime periodEnd;
+        if (organization.getMonthlyPlanStartDate() != null && organization.getMonthlyPlanEndDate() != null) {
+            periodStart = organization.getMonthlyPlanStartDate().atStartOfDay();
+            periodEnd = organization.getMonthlyPlanEndDate().atTime(23, 59, 59, 999999999);
+        } else {
+            LocalDateTime now = LocalDateTime.now();
+            periodStart = now.withDayOfMonth(1).withHour(0).withMinute(0).withSecond(0).withNano(0);
+            periodEnd = now.withDayOfMonth(now.toLocalDate().lengthOfMonth())
+                    .withHour(23).withMinute(59).withSecond(59).withNano(999999999);
+        }
+
+        long currentUsage = computeCredits(usageLogRepository.findByOrganizationIdAndTimestampBetween(
+                organizationId, periodStart, periodEnd));
+
+        boolean shouldReactivateCollaborators = false;
+        if (monthlyQuota == null || currentUsage < monthlyQuota) {
+            if (Boolean.TRUE.equals(organization.getTrialPermanentlyExpired())) {
+                organization.setTrialPermanentlyExpired(false);
+                shouldReactivateCollaborators = true;
+            }
+            quotaAlertRepository.markAllAsReadForOrganization(organizationId);
+        }
+
         organization = organizationRepository.save(organization);
+
+        if (shouldReactivateCollaborators) {
+            collaboratorService.reactivateAllCollaborators(organization);
+            log.info("Essai réactivé pour l'organisation {} (ID: {}) suite à la mise à jour du quota ({}/{})",
+                    organization.getName(), organizationId, currentUsage,
+                    monthlyQuota != null ? monthlyQuota : "illimité");
+        }
 
         log.info("Quota mensuel mis à jour pour l'organisation {} (ID: {}): {} requêtes/mois",
                 organization.getName(), organizationId, monthlyQuota != null ? monthlyQuota : "illimité");
 
-        return organizationMapper.toDto(organization);
+        return organizationMapper.toDtoWithUserCount(organization);
     }
 }

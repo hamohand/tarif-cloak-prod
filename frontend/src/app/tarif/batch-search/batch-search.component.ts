@@ -5,24 +5,36 @@ import {
   BatchSearchService,
   SearchItem,
   BatchStatusResponse,
-  BatchResultsResponse
+  BatchResultsResponse,
+  ParsedHsCode,
+  UserBatchSummary,
+  BatchApiError
 } from '../services/batch-search.service';
+import { SearchStateService, TariffSearchEndpoint, TariffZone } from '../services/search-state.service';
+import { AuthService } from '../../core/services/auth.service';
+import { NotificationService } from '../../core/services/notification.service';
+import { ListAnswerRow, buildListAnswerRow } from '../shared/list-answer';
+import { ListAnswersPanelComponent } from '../shared/list-answers-panel.component';
 import { Subscription } from 'rxjs';
 import * as XLSX from 'xlsx';
 
 interface BatchInfo {
   batchId: string;
+  ownerUserId?: string;
   submittedAt: Date;
+  endpoint?: TariffSearchEndpoint;
+  zone?: TariffZone;
   status?: BatchStatusResponse;
   results?: BatchResultsResponse;
   error?: string;
   searchTermsMap?: Map<string, string>; // customId -> searchTerm
+  rows?: ListAnswerRow[]; // réponses standardisées (une ligne par article)
 }
 
 @Component({
   selector: 'app-batch-search',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, ListAnswersPanelComponent],
   templateUrl: './batch-search.component.html',
   styleUrls: ['./batch-search.component.css']
 })
@@ -44,23 +56,193 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
   isSubmitting: boolean = false;
   isLoadingResults: boolean = false;
 
-  // Subscriptions pour le polling
+  // Subscriptions pour le polling, la zone active et l'utilisateur connecté
   private pollingSubscriptions: Map<string, Subscription> = new Map();
+  private zoneSub?: Subscription;
+  private authSub?: Subscription;
+  private currentUserId: string | null = null;
+  currentZone: TariffZone = 'DZ';
 
-  constructor(private batchSearchService: BatchSearchService) {}
+  constructor(
+    private batchSearchService: BatchSearchService,
+    private notificationService: NotificationService,
+    private authService: AuthService,
+    public state: SearchStateService
+  ) {
+    this.currentZone = this.state.zone;
+  }
 
   ngOnInit(): void {
-    // Charger les batches depuis localStorage si disponible
-    this.loadBatchesFromStorage();
+    // Supprimer définitivement l'ancienne clé globale partagée non rattachée à un utilisateur
+    this.purgeLegacySharedStorage();
 
-    // Reprendre le polling pour les batches en cours
-    this.resumePollingForInProgressBatches();
+    this.zoneSub = this.state.selectedZone$.subscribe(zone => {
+      this.currentZone = zone;
+    });
+
+    this.switchActiveUser(this.authService.getCurrentUserId());
+
+    this.authSub = this.authService.isAuthenticated().subscribe(isAuth => {
+      const uid = isAuth ? this.authService.getCurrentUserId() : null;
+      if (uid !== this.currentUserId) {
+        this.switchActiveUser(uid);
+      }
+    });
   }
 
   ngOnDestroy(): void {
-    // Nettoyer toutes les subscriptions de polling
+    this.zoneSub?.unsubscribe();
+    this.authSub?.unsubscribe();
+    this.stopAllPolling();
+  }
+
+  private purgeLegacySharedStorage(): void {
+    try {
+      localStorage.removeItem('batches');
+    } catch {
+      // Ignorer erreurs localStorage
+    }
+  }
+
+  private getUserStorageKey(userId: string | null): string | null {
+    if (!userId || !userId.trim()) {
+      return null;
+    }
+    return `tci_batches_u_${userId.trim()}`;
+  }
+
+  private stopAllPolling(): void {
     this.pollingSubscriptions.forEach(sub => sub.unsubscribe());
     this.pollingSubscriptions.clear();
+  }
+
+  private switchActiveUser(userId: string | null): void {
+    this.purgeLegacySharedStorage();
+    this.stopAllPolling();
+    this.currentUserId = userId;
+    this.batches = [];
+    this.selectedBatch = null;
+
+    if (!userId) {
+      return;
+    }
+
+    this.loadBatchesFromStorage(userId);
+    this.resumePollingForInProgressBatches();
+    this.syncMyBatchesFromServer(userId);
+  }
+
+  private syncMyBatchesFromServer(userId: string): void {
+    this.batchSearchService.getMyBatches().subscribe({
+      next: (serverBatches: UserBatchSummary[]) => {
+        if (this.currentUserId !== userId || !Array.isArray(serverBatches)) {
+          return;
+        }
+        const byId = new Map<string, BatchInfo>();
+        for (const existing of this.batches) {
+          byId.set(existing.batchId, existing);
+        }
+
+        for (const sb of serverBatches) {
+          if (!sb?.batchId) continue;
+          let termsMap: Map<string, string> | undefined;
+          if (sb.searchTerms && typeof sb.searchTerms === 'object') {
+            termsMap = new Map<string, string>();
+            for (const [k, v] of Object.entries(sb.searchTerms)) {
+              termsMap.set(k, String(v ?? ''));
+            }
+          }
+          const endpoint: TariffSearchEndpoint = sb.endpoint === 'positions10' ? 'positions10' : 'positions6';
+          const zone: TariffZone = sb.zone === 'EU' ? 'EU' : 'DZ';
+          const local = byId.get(sb.batchId);
+          if (local) {
+            local.ownerUserId = userId;
+            local.endpoint = local.endpoint || endpoint;
+            local.zone = local.zone || zone;
+            if ((!local.searchTermsMap || local.searchTermsMap.size === 0) && termsMap) {
+              local.searchTermsMap = termsMap;
+            }
+          } else {
+            byId.set(sb.batchId, {
+              batchId: sb.batchId,
+              ownerUserId: userId,
+              submittedAt: sb.submittedAt ? new Date(sb.submittedAt) : new Date(),
+              endpoint,
+              zone,
+              searchTermsMap: termsMap
+            });
+          }
+        }
+
+        this.batches = Array.from(byId.values()).sort(
+          (a, b) => b.submittedAt.getTime() - a.submittedAt.getTime()
+        );
+        this.saveBatchesToStorage();
+        this.resumePollingForInProgressBatches();
+      },
+      error: (err) => {
+        console.debug('Synchronisation serveur des batches ignorée:', err?.message || err);
+      }
+    });
+  }
+
+  private evictForbiddenBatch(batchId: string): void {
+    this.stopPollingForBatch(batchId);
+    this.batches = this.batches.filter(b => b.batchId !== batchId);
+    if (this.selectedBatch?.batchId === batchId) {
+      this.selectedBatch = null;
+    }
+    this.saveBatchesToStorage();
+  }
+
+  get searchEndpoint(): TariffSearchEndpoint {
+    return this.state.batchSearchEndpoint;
+  }
+
+  set searchEndpoint(val: TariffSearchEndpoint) {
+    this.state.batchSearchEndpoint = val;
+  }
+
+  setSearchEndpoint(endpoint: TariffSearchEndpoint): void {
+    if (this.isSubmitting) {
+      return;
+    }
+    this.searchEndpoint = endpoint;
+  }
+
+  get nationalCodeShortLabel(): string {
+    return this.currentZone === 'EU' ? 'NC8 (UE)' : 'P10 (DZ)';
+  }
+
+  get nationalCodeDigitsLabel(): string {
+    return this.currentZone === 'EU'
+      ? '8 chiffres · Nomenclature Combinée UE'
+      : '10 chiffres · Tarif douanier algérien';
+  }
+
+  get selectedModeSummary(): string {
+    if (this.searchEndpoint === 'positions10') {
+      return this.currentZone === 'EU' ? 'NC8 (UE) — 8 chiffres' : 'P10 (DZ) — 10 chiffres';
+    }
+    return 'HS-06 International — 6 chiffres';
+  }
+
+  getBatchModeBadge(batch: BatchInfo | null | undefined): string {
+    const ep = batch?.endpoint || 'positions6';
+    const zn = batch?.zone || 'DZ';
+    if (ep === 'positions10') {
+      return zn === 'EU' ? 'NC8 · UE' : 'P10 · DZ';
+    }
+    return 'HS-06';
+  }
+
+  getBatchCodeLabel(batch: BatchInfo | null | undefined): string {
+    const ep = batch?.endpoint || 'positions6';
+    const zn = batch?.zone || 'DZ';
+    if (ep === 'positions10') {
+      return zn === 'EU' ? 'Code NC8 (UE)' : 'Code P10 (DZ)';
+    }
+    return 'Code HS-06';
   }
 
   /**
@@ -143,6 +325,18 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
       return;
     }
 
+    const ownerUserId = this.authService.getCurrentUserId();
+    if (!ownerUserId) {
+      this.notificationService.error('Veuillez vous connecter pour soumettre un batch.');
+      return;
+    }
+    if (this.currentUserId !== ownerUserId) {
+      this.switchActiveUser(ownerUserId);
+    }
+
+    const endpoint: TariffSearchEndpoint = this.searchEndpoint;
+    const zone: TariffZone = this.currentZone;
+
     // Créer les items de recherche et le mapping customId -> searchTerm
     const searchTermsMap = new Map<string, string>();
     const searches: SearchItem[] = searchTerms.map((term, index) => {
@@ -151,21 +345,24 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
       return {
         customId: customId,
         searchTerm: term,
-        ragContext: this.buildDefaultRagContext() // RAG simplifié pour l'exemple
+        ragContext: this.buildDefaultRagContext(endpoint, zone)
       };
     });
 
     // Soumettre le batch
     this.isSubmitting = true;
 
-    this.batchSearchService.submitBatch(searches).subscribe({
+    this.batchSearchService.submitBatch(searches, endpoint, zone).subscribe({
       next: (response) => {
         console.log('Batch soumis avec succès:', response);
 
-        // Créer une entrée de batch avec le mapping des termes de recherche
+        // Créer une entrée de batch rattachée strictement à l'utilisateur connecté
         const batchInfo: BatchInfo = {
           batchId: response.batchId,
+          ownerUserId: ownerUserId,
           submittedAt: new Date(),
+          endpoint: endpoint,
+          zone: zone,
           searchTermsMap: searchTermsMap
         };
 
@@ -197,8 +394,9 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
   selectBatch(batch: BatchInfo): void {
     this.selectedBatch = batch;
 
-    // Si le batch est terminé mais n'a pas de résultats, les charger
-    if (batch.status?.status === 'ended' && batch.status.resultsAvailable && !batch.results) {
+    if (!batch.status || (batch.status.status === 'ended' && !batch.status.resultsAvailable && !batch.results)) {
+      this.refreshBatchStatus(batch.batchId);
+    } else if (batch.status.status === 'ended' && batch.status.resultsAvailable && !batch.results) {
       this.loadBatchResults(batch.batchId);
     }
   }
@@ -208,18 +406,32 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
    */
   loadBatchResults(batchId: string): void {
     this.isLoadingResults = true;
+    const existingBatch = this.batches.find(b => b.batchId === batchId);
+    const endpoint: TariffSearchEndpoint = existingBatch?.endpoint || 'positions6';
+    const zone: TariffZone = existingBatch?.zone || 'DZ';
 
-    this.batchSearchService.getBatchResults(batchId).subscribe({
+    this.batchSearchService.getBatchResults(batchId, endpoint, zone).subscribe({
       next: (results) => {
+        const hydrated = this.hydrateResults(results);
         const batch = this.batches.find(b => b.batchId === batchId);
         if (batch) {
-          batch.results = results;
+          batch.results = hydrated;
+          batch.rows = this.buildRows(batch, hydrated);
+          batch.error = undefined;
+          if (this.selectedBatch?.batchId === batchId) {
+            this.selectedBatch = batch;
+          }
           this.saveBatchesToStorage();
         }
         this.isLoadingResults = false;
       },
       error: (error) => {
         console.error('Erreur lors du chargement des résultats:', error);
+        if (error instanceof BatchApiError && error.status === 403) {
+          this.evictForbiddenBatch(batchId);
+          this.isLoadingResults = false;
+          return;
+        }
         const batch = this.batches.find(b => b.batchId === batchId);
         if (batch) {
           batch.error = error.message;
@@ -229,6 +441,54 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
     });
   }
 
+  /**
+   * Pré-parse une seule fois le contenu JSON des résultats (réponses standardisées du serveur).
+   */
+  private hydrateResults(results: BatchResultsResponse): BatchResultsResponse {
+    if (results && Array.isArray(results.results)) {
+      results.results = results.results.map(r => ({
+        ...r,
+        parsedCodes: r.resultType === 'succeeded' && r.content
+          ? this.parseResultContent(r.content)
+          : []
+      }));
+    }
+    return results;
+  }
+
+  /**
+   * Construit le tableau commun (une ligne par article, dans l'ordre de soumission),
+   * avec la même règle que la liste en temps réel.
+   */
+  private buildRows(batch: BatchInfo, results: BatchResultsResponse): ListAnswerRow[] {
+    const mode: TariffSearchEndpoint = batch.endpoint || 'positions6';
+    const zone: TariffZone = batch.zone || 'DZ';
+    const list = Array.isArray(results?.results) ? results.results : [];
+    const order = (customId: string, fallback: number): number => {
+      const m = /-(\d+)$/.exec(customId || '');
+      return m ? Number(m[1]) : fallback;
+    };
+    return list
+      .map((r, i) => ({ r, pos: order(r.customId, i) }))
+      .sort((a, b) => a.pos - b.pos)
+      .map(({ r, pos }) => {
+        const article = this.getSearchTerm(batch, r.customId) || r.customId;
+        if (r.resultType !== 'succeeded') {
+          return buildListAnswerRow(pos + 1, article, null, mode, zone,
+            r.errorMessage || r.errorType || 'Erreur lors du traitement de cet article.');
+        }
+        return buildListAnswerRow(pos + 1, article, r.parsedCodes || [], mode, zone);
+      });
+  }
+
+  /** Totaux de tokens du batch (informations techniques affichées à l'écran uniquement). */
+  getTokenTotals(batch: BatchInfo | null): { input: number; output: number } {
+    const list = batch?.results?.results || [];
+    return {
+      input: list.reduce((sum, r) => sum + (r.inputTokens || 0), 0),
+      output: list.reduce((sum, r) => sum + (r.outputTokens || 0), 0)
+    };
+  }
   /**
    * Annule un batch en cours.
    */
@@ -261,11 +521,24 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
         const batch = this.batches.find(b => b.batchId === batchId);
         if (batch) {
           batch.status = status;
+          if (this.selectedBatch?.batchId === batchId) {
+            this.selectedBatch = batch;
+          }
           this.saveBatchesToStorage();
+
+          if (status.status === 'ended') {
+            this.stopPollingForBatch(batchId);
+            if (status.resultsAvailable && !batch.results) {
+              this.loadBatchResults(batchId);
+            }
+          }
         }
       },
       error: (error) => {
         console.error('Erreur lors du rafraîchissement du statut:', error);
+        if (error instanceof BatchApiError && error.status === 403) {
+          this.evictForbiddenBatch(batchId);
+        }
       }
     });
   }
@@ -284,6 +557,9 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
         const batch = this.batches.find(b => b.batchId === batchId);
         if (batch) {
           batch.status = status;
+          if (this.selectedBatch?.batchId === batchId) {
+            this.selectedBatch = batch;
+          }
           this.saveBatchesToStorage();
 
           // Si terminé, arrêter le polling et charger les résultats
@@ -297,6 +573,10 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
       },
       error: (error) => {
         console.error('Erreur lors du polling:', error);
+        if (error instanceof BatchApiError && error.status === 403) {
+          this.evictForbiddenBatch(batchId);
+          return;
+        }
         this.stopPollingForBatch(batchId);
       }
     });
@@ -316,53 +596,117 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Reprend le polling pour les batches en cours.
+   * Reprend le polling pour les batches en cours ou sans statut initial.
    */
   private resumePollingForInProgressBatches(): void {
     this.batches
-      .filter(b => b.status?.status === 'in_progress')
+      .filter(b => !b.status || b.status.status === 'in_progress')
       .forEach(b => this.startPollingForBatch(b.batchId));
   }
 
   /**
    * Parse le contenu d'un résultat JSON.
    */
-  parseResultContent(content: string): any[] {
+  parseResultContent(content: string): ParsedHsCode[] {
     return this.batchSearchService.parseResultContent(content) || [];
   }
 
   /**
-   * Sauvegarde les batches dans localStorage.
+   * Récupère le terme de recherche associé à un customId en gérant Map et objet désérialisé.
+   */
+  getSearchTerm(batch: BatchInfo | null | undefined, customId: string): string {
+    if (!batch?.searchTermsMap || !customId) {
+      return '';
+    }
+    const mapOrObj: unknown = batch.searchTermsMap;
+    if (mapOrObj instanceof Map) {
+      const val = mapOrObj.get(customId);
+      return val !== undefined && val !== null ? String(val) : '';
+    }
+    if (typeof mapOrObj === 'object' && mapOrObj !== null) {
+      const record = mapOrObj as Record<string, unknown>;
+      const val = record[customId];
+      return val !== undefined && val !== null ? String(val) : '';
+    }
+    return '';
+  }
+
+  /**
+   * Sauvegarde les batches dans localStorage sous une clé propre à l'utilisateur connecté.
    */
   private saveBatchesToStorage(): void {
     try {
-      // Ne sauvegarder que les métadonnées essentielles (pas les résultats complets)
-      const batchesToSave = this.batches.map(b => ({
-        batchId: b.batchId,
-        submittedAt: b.submittedAt,
-        status: b.status,
-        // Convertir Map en objet pour la sérialisation JSON
-        searchTermsMap: b.searchTermsMap ? Object.fromEntries(b.searchTermsMap) : undefined
-      }));
-      localStorage.setItem('batches', JSON.stringify(batchesToSave));
+      const storageKey = this.getUserStorageKey(this.currentUserId);
+      if (!storageKey || !this.currentUserId) {
+        return;
+      }
+      const ownerId = this.currentUserId;
+      // Ne sauvegarder que les métadonnées essentielles appartenant à cet utilisateur
+      const batchesToSave = this.batches
+        .filter(b => !b.ownerUserId || b.ownerUserId === ownerId)
+        .map(b => {
+          let serializedMap: Record<string, string> | undefined;
+          if (b.searchTermsMap instanceof Map) {
+            serializedMap = Object.fromEntries(b.searchTermsMap);
+          } else if (b.searchTermsMap && typeof b.searchTermsMap === 'object') {
+            serializedMap = b.searchTermsMap as unknown as Record<string, string>;
+          }
+          return {
+            batchId: b.batchId,
+            ownerUserId: ownerId,
+            submittedAt: b.submittedAt,
+            endpoint: b.endpoint || 'positions6',
+            zone: b.zone || 'DZ',
+            status: b.status,
+            searchTermsMap: serializedMap
+          };
+        });
+      localStorage.setItem(storageKey, JSON.stringify(batchesToSave));
     } catch (e) {
       console.warn('Impossible de sauvegarder les batches dans localStorage:', e);
     }
   }
 
   /**
-   * Charge les batches depuis localStorage.
+   * Charge uniquement les batches appartenant à l'utilisateur donné depuis localStorage.
    */
-  private loadBatchesFromStorage(): void {
+  private loadBatchesFromStorage(userId: string): void {
     try {
-      const saved = localStorage.getItem('batches');
+      const storageKey = this.getUserStorageKey(userId);
+      if (!storageKey) {
+        this.batches = [];
+        return;
+      }
+      const saved = localStorage.getItem(storageKey);
       if (saved) {
-        this.batches = JSON.parse(saved).map((b: any) => ({
-          ...b,
-          submittedAt: new Date(b.submittedAt),
-          // Reconvertir l'objet en Map
-          searchTermsMap: b.searchTermsMap ? new Map(Object.entries(b.searchTermsMap)) : undefined
-        }));
+        this.batches = JSON.parse(saved)
+          .filter((b: any) => b && b.ownerUserId === userId)
+          .map((b: any): BatchInfo => {
+            let restoredMap: Map<string, string> | undefined;
+            if (Array.isArray(b.searchTermsMap)) {
+              restoredMap = new Map<string, string>();
+              for (const entry of b.searchTermsMap) {
+                if (Array.isArray(entry) && entry.length >= 2) {
+                  restoredMap.set(String(entry[0]), String(entry[1] ?? ''));
+                }
+              }
+            } else if (b.searchTermsMap && typeof b.searchTermsMap === 'object') {
+              restoredMap = new Map<string, string>();
+              for (const [k, v] of Object.entries(b.searchTermsMap as Record<string, unknown>)) {
+                restoredMap.set(k, String(v ?? ''));
+              }
+            }
+            const endpoint: TariffSearchEndpoint = b.endpoint === 'positions10' ? 'positions10' : 'positions6';
+            const zone: TariffZone = b.zone === 'EU' ? 'EU' : 'DZ';
+            return {
+              ...b,
+              ownerUserId: userId,
+              endpoint,
+              zone,
+              submittedAt: new Date(b.submittedAt),
+              searchTermsMap: restoredMap
+            };
+          });
       }
     } catch (e) {
       console.warn('Impossible de charger les batches depuis localStorage:', e);
@@ -376,96 +720,49 @@ export class BatchSearchComponent implements OnInit, OnDestroy {
   private parseFileContent(content: string, fileName: string): string[] {
     const extension = fileName.split('.').pop()?.toLowerCase();
 
+    let parsedTerms: string[];
     // Excel et ODS sont convertis en TSV dans readFile(), donc on les traite comme TSV
     if (extension === 'tsv' || extension === 'xls' || extension === 'xlsx' || extension === 'ods') {
-      // Fichier TSV/Excel/ODS : extraire la première colonne de chaque ligne
-      return content
-        .split('\n')
+      parsedTerms = content
+        .split(/\r?\n/)
         .map(line => {
           const columns = line.split('\t');
-          // Prendre la première colonne (ou toute la ligne si pas de tabulation)
           return columns[0].trim();
         })
         .filter(term => term.length > 0);
     } else if (extension === 'csv') {
-      // Fichier CSV : extraire la première colonne de chaque ligne
-      // Note: pour un parsing CSV plus robuste (avec guillemets, etc.),
-      // utilisez une bibliothèque comme PapaParse
-      return content
-        .split('\n')
+      parsedTerms = content
+        .split(/\r?\n/)
         .map(line => {
-          // Simple parsing CSV : split par virgule
           const columns = line.split(',');
-          return columns[0].trim().replace(/^["']|["']$/g, ''); // Enlever les guillemets
+          return columns[0].trim().replace(/^["']|["']$/g, '');
         })
         .filter(term => term.length > 0);
     } else {
-      // Fichier TXT ou autre : une ligne = un terme
-      return content
-        .split('\n')
+      parsedTerms = content
+        .split(/\r?\n/)
         .map(term => term.trim())
         .filter(term => term.length > 0);
     }
-  }
 
-  /**
-   * Construit un contexte RAG par défaut simplifié.
-   * En production, vous devriez récupérer le vrai RAG depuis le backend.
-   */
-  private buildDefaultRagContext(): string {
-    return 'RAG pour la recherche des : POSITIONS6\n\n';
-  }
-
-  /**
-   * Télécharge les résultats en CSV.
-   */
-  downloadResultsAsCsv(batch: BatchInfo): void {
-    if (!batch.results) return;
-
-    const csvLines: string[] = [
-      'ID,Terme de recherche,Statut,Code HS,Justification,Input Tokens,Output Tokens'
-    ];
-
-    batch.results.results.forEach(result => {
-      // Récupérer le terme de recherche original depuis le mapping
-      const searchTerm = batch.searchTermsMap?.get(result.customId) || '';
-
-      if (result.resultType === 'succeeded' && result.content) {
-        const codes = this.parseResultContent(result.content);
-        codes.forEach(code => {
-          csvLines.push([
-            result.customId,
-            `"${searchTerm.replace(/"/g, '""')}"`, // Échapper les guillemets pour CSV
-            'Succès',
-            code.code || '',
-            `"${(code.justification || '').replace(/"/g, '""')}"`, // Échapper les guillemets
-            result.inputTokens || 0,
-            result.outputTokens || 0
-          ].join(','));
-        });
-      } else {
-        csvLines.push([
-          result.customId,
-          `"${searchTerm.replace(/"/g, '""')}"`, // Terme de recherche aussi pour les erreurs
-          'Erreur',
-          '',
-          `"${(result.errorMessage || '').replace(/"/g, '""')}"`, // Échapper les guillemets
-          0,
-          0
-        ].join(','));
+    if (parsedTerms.length > 1) {
+      const firstHeader = parsedTerms[0].toLowerCase();
+      if (firstHeader === 'article' || firstHeader === 'articles') {
+        parsedTerms = parsedTerms.slice(1);
       }
-    });
+    }
+    return parsedTerms;
+  }
 
-    const csvContent = csvLines.join('\n');
-    // Ajouter le BOM UTF-8 pour que les accents s'affichent correctement dans Excel
-    const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement('a');
-    const url = URL.createObjectURL(blob);
-    link.setAttribute('href', url);
-    link.setAttribute('download', `batch-${batch.batchId}-results.csv`);
-    link.style.visibility = 'hidden';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  /**
+   * Construit un marqueur de contexte indiquant le type et la zone du batch.
+   */
+  private buildDefaultRagContext(endpoint: TariffSearchEndpoint, zone: TariffZone): string {
+    if (endpoint === 'positions10') {
+      return zone === 'EU'
+        ? 'RAG pour la recherche des : POSITIONS10 (NC8 UE)\n\n'
+        : 'RAG pour la recherche des : POSITIONS10 (P10 DZ)\n\n';
+    }
+    return 'RAG pour la recherche des : POSITIONS6\n\n';
   }
 }

@@ -1,7 +1,7 @@
 import { Component, inject, OnDestroy, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { OAuthService } from 'angular-oauth2-oidc';
 import { Subscription } from 'rxjs';
 import { DecodeCodeItem, DecodeResult, Hs6ComparisonResult, SearchService } from '../services/search.service';
@@ -818,6 +818,7 @@ export class DecodeP10Component implements OnInit, OnDestroy {
   private searchService = inject(SearchService);
   private oauthService = inject(OAuthService);
   private state = inject(SearchStateService);
+  private router = inject(Router);
   private zoneSub?: Subscription;
   private compareSub?: Subscription;
 
@@ -837,6 +838,7 @@ export class DecodeP10Component implements OnInit, OnDestroy {
   }
 
   ngOnInit(): void {
+    // Le mode (décodage / comparateur) et la zone sont fixés par la route (searchContextGuard).
     this.compareMode = this.state.compareMode;
 
     if (!this.isAuthenticated) {
@@ -943,7 +945,7 @@ export class DecodeP10Component implements OnInit, OnDestroy {
     if (this.compareMode) {
       this.compare();
     } else {
-      this.state.compareMode = true;
+      this.router.navigate(['/recherche/decodage/comparateur/code']);
     }
   }
 

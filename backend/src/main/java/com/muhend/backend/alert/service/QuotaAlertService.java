@@ -6,8 +6,6 @@ import com.muhend.backend.alert.repository.QuotaAlertRepository;
 import com.muhend.backend.organization.dto.OrganizationDto;
 import com.muhend.backend.organization.service.OrganizationService;
 import com.muhend.backend.organization.service.QuotaService;
-import com.muhend.backend.pricing.dto.PricingPlanDto;
-import com.muhend.backend.pricing.service.PricingPlanService;
 import com.muhend.backend.usage.repository.UsageLogRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -16,7 +14,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
@@ -31,7 +28,6 @@ public class QuotaAlertService {
     private final OrganizationService organizationService;
     private final QuotaService quotaService;
     private final UsageLogRepository usageLogRepository;
-    private final PricingPlanService pricingPlanService;
     
     // Seuils d'alerte
     private static final double WARNING_THRESHOLD = 80.0;  // Alerte à 80%
@@ -41,13 +37,11 @@ public class QuotaAlertService {
             QuotaAlertRepository quotaAlertRepository,
             OrganizationService organizationService,
             QuotaService quotaService,
-            UsageLogRepository usageLogRepository,
-            PricingPlanService pricingPlanService) {
+            UsageLogRepository usageLogRepository) {
         this.quotaAlertRepository = quotaAlertRepository;
         this.organizationService = organizationService;
         this.quotaService = quotaService;
         this.usageLogRepository = usageLogRepository;
-        this.pricingPlanService = pricingPlanService;
     }
     
     /**
@@ -86,32 +80,29 @@ public class QuotaAlertService {
             return; // Organisation introuvable
         }
         
-        // Récupérer la valeur actuelle du quota depuis le plan tarifaire (pas celle stockée dans l'organisation)
-        Integer currentMonthlyQuota = organization.getMonthlyQuota(); // Valeur par défaut (pour compatibilité)
-        if (organization.getPricingPlanId() != null) {
-            try {
-                PricingPlanDto plan = pricingPlanService.getPricingPlanById(organization.getPricingPlanId());
-                currentMonthlyQuota = plan.getMonthlyQuota(); // Utiliser la valeur actuelle du plan
-            } catch (Exception e) {
-                log.warn("Impossible de récupérer le plan {} pour l'organisation {}: {}", 
-                        organization.getPricingPlanId(), organizationId, e.getMessage());
-                // Utiliser la valeur stockée dans l'organisation en cas d'erreur
-            }
-        }
-        
+        Integer currentMonthlyQuota = organization.getMonthlyQuota();
         if (currentMonthlyQuota == null) {
             return; // Pas de quota à vérifier (quota illimité)
         }
         
-        // Calculer la consommation du mois en cours pour TOUTE l'organisation
+        // Calculer la consommation du cycle en cours (ou du mois calendaire) pour TOUTE l'organisation
         LocalDateTime now = LocalDateTime.now();
-        LocalDateTime startOfMonth = now.withDayOfMonth(1).withHour(0).withMinute(0).withSecond(0).withNano(0);
-        LocalDateTime endOfMonth = now.withDayOfMonth(now.toLocalDate().lengthOfMonth())
-                .withHour(23).withMinute(59).withSecond(59).withNano(999999999);
+        LocalDateTime startOfPeriod;
+        LocalDateTime endOfPeriod;
+        if (organization.getMonthlyPlanStartDate() != null && organization.getMonthlyPlanEndDate() != null) {
+            startOfPeriod = organization.getMonthlyPlanStartDate().atStartOfDay();
+            endOfPeriod = organization.getMonthlyPlanEndDate().atTime(23, 59, 59, 999999999);
+        } else {
+            startOfPeriod = now.withDayOfMonth(1).withHour(0).withMinute(0).withSecond(0).withNano(0);
+            endOfPeriod = now.withDayOfMonth(now.toLocalDate().lengthOfMonth())
+                    .withHour(23).withMinute(59).withSecond(59).withNano(999999999);
+        }
         
         long currentUsage = quotaService.computeOrganizationCredits(
-                organizationId, startOfMonth, endOfMonth);
-        double percentageUsed = (double) currentUsage / currentMonthlyQuota * 100;
+                organizationId, startOfPeriod, endOfPeriod);
+        double percentageUsed = currentMonthlyQuota > 0
+                ? (double) currentUsage / currentMonthlyQuota * 100
+                : 100.0;
         
         // Déterminer le type d'alerte
         QuotaAlert.AlertType alertType;

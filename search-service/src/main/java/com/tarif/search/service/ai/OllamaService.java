@@ -24,6 +24,7 @@ public class OllamaService implements AiProvider {
 
     private final AiPrompts aiPrompts;
     private final RestTemplate restTemplate;
+    private final ObjectMapper objectMapper = new ObjectMapper();
     private final String baseUrl;
     private final String model;
 
@@ -60,7 +61,6 @@ public class OllamaService implements AiProvider {
         ));
         requestBody.put("stream", false);
 
-        ObjectMapper objectMapper = new ObjectMapper();
         String body;
         try {
             body = objectMapper.writeValueAsString(requestBody);
@@ -107,6 +107,49 @@ public class OllamaService implements AiProvider {
 
         } catch (Exception e) {
             log.error("Erreur lors de la requête à Ollama: {}", e.getMessage());
+            return "";
+        }
+    }
+
+    @Override
+    public String completeJson(String titre, String systemPrompt, String userPrompt, int maxTokens, boolean allowFastModel) {
+        HttpHeaders httpHeaders = new HttpHeaders();
+        httpHeaders.add("Content-Type", "application/json");
+
+        Map<String, Object> requestBody = new HashMap<>();
+        requestBody.put("model", model);
+        requestBody.put("prompt", systemPrompt + "\n\nUser: " + userPrompt);
+        requestBody.put("format", "json");
+        requestBody.put("options", Map.of("temperature", 0.1, "num_predict", maxTokens));
+        requestBody.put("stream", false);
+
+        String body;
+        try {
+            body = objectMapper.writeValueAsString(requestBody);
+        } catch (Exception e) {
+            log.error("Erreur lors de la sérialisation JSON ({})", titre, e);
+            return "";
+        }
+
+        try {
+            ResponseEntity<String> response = restTemplate.exchange(
+                    baseUrl + "/api/generate",
+                    HttpMethod.POST,
+                    new HttpEntity<>(body, httpHeaders),
+                    String.class
+            );
+            if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
+                log.error("Erreur API Ollama ({}) - Status: {}", titre, response.getStatusCode());
+                return "";
+            }
+            JsonNode rootNode = objectMapper.readTree(response.getBody());
+            int promptTokens = rootNode.path("prompt_eval_count").asInt(0);
+            int completionTokens = rootNode.path("eval_count").asInt(0);
+            UsageInfo usageInfo = new UsageInfo(promptTokens + completionTokens, 0.0, promptTokens, completionTokens, 0.0);
+            currentUsage.set(UsageInfo.accumulate(currentUsage.get(), usageInfo));
+            return rootNode.path("response").asText();
+        } catch (Exception e) {
+            log.error("Erreur lors de la requête Ollama ({}): {}", titre, e.getMessage());
             return "";
         }
     }

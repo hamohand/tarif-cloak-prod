@@ -120,7 +120,8 @@ class PaymentRoutingTest {
 
         assertNotNull(resp.getBody());
         assertTrue(resp.getBody().isManualInvoiceFallback());
-        assertEquals("/organization/quote-requests?mode=invoice&planId=20", resp.getBody().getUrl());
+        assertEquals("/organization/quote-requests?mode=virement&planId=20&period=MONTHLY", resp.getBody().getUrl());
+        assertFalse(resp.getBody().getMessage().toLowerCase().contains("facture"));
         verifyNoInteractions(stripeService, chargilyService);
     }
 

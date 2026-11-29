@@ -3,7 +3,6 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { AdminService, Organization, OrganizationUser, CreateOrganizationRequest, UpdateOrganizationRequest, UpdateQuotaRequest, AddUserToOrganizationRequest } from '../../../core/services/admin.service';
 import { NotificationService } from '../../../core/services/notification.service';
-import { environment } from '../../../../environments/environment';
 
 @Component({
   selector: 'app-organizations',
@@ -66,6 +65,7 @@ import { environment } from '../../../../environments/environment';
               <tr>
                 <th>Nom</th>
                 <th>Statut</th>
+                <th>Plan / Essai</th>
                 <th>Email</th>
                 <th>Téléphone</th>
                 <th>Domaine / Pays</th>
@@ -88,12 +88,40 @@ import { environment } from '../../../../environments/environment';
                       <span class="status-badge status-active">Active</span>
                     }
                   </td>
+                  <td class="plan-cell">
+                    <div>{{ org.pricingPlanName || (org.isPaidPlan ? 'Payant' : 'Essai') }}</div>
+                    @if (!org.isPaidPlan && org.trialExpiresAt) {
+                      <small class="trial-meta">Fin : {{ formatDate(org.trialExpiresAt) }}</small>
+                    }
+                    @if (isTrialExpired(org)) {
+                      <span class="badge-trial-expired">Expiré</span>
+                    }
+                    @if (!org.isPaidPlan || (org.trialRenewCount ?? 0) > 0) {
+                      <span
+                        class="badge-trial-renew"
+                        [class.has-renewals]="(org.trialRenewCount ?? 0) > 0"
+                        title="Période d'essai renouvelée {{ org.trialRenewCount ?? 0 }} fois">
+                        🔄 {{ org.trialRenewCount ?? 0 }}x
+                      </span>
+                    }
+                  </td>
                   <td>{{ org.email || '-' }}</td>
                   <td>{{ org.phone || '-' }}</td>
                   <td>{{ org.activityDomain || '-' }} @if (org.country) { ({{ org.country }}) }</td>
                   <td>{{ org.userCount || 0 }}</td>
                   <td>
-                    {{ org.monthlyQuota !== null && org.monthlyQuota !== undefined ? org.monthlyQuota : 'Illimité' }}
+                    @if (editingQuotaId === org.id) {
+                      <div class="quota-edit-inline">
+                        <input type="number" [(ngModel)]="editingQuota" min="0" placeholder="Illimité" />
+                        <button class="btn btn-sm btn-primary" (click)="saveQuota(org.id)" title="Enregistrer">💾</button>
+                        <button class="btn btn-sm btn-secondary" (click)="cancelQuotaEdit()" title="Annuler">✖️</button>
+                      </div>
+                    } @else {
+                      <div class="quota-cell-inline">
+                        <span>{{ org.monthlyQuota !== null && org.monthlyQuota !== undefined ? org.monthlyQuota : 'Illimité' }}</span>
+                        <button class="btn-icon-inline" (click)="startQuotaEdit(org)" title="Modifier le quota">✏️</button>
+                      </div>
+                    }
                   </td>
                   <td>
                     <span [class.quota-warning]="getQuotaPercentage(org) >= 80" 
@@ -118,14 +146,11 @@ import { environment } from '../../../../environments/environment';
                     }
                   </td>
                   <td>{{ formatDate(org.createdAt) }}</td>
-                  <td>
-                    <button class="btn btn-sm btn-secondary" (click)="toggleEdit(org)">✏️</button>
-                    <button class="btn btn-sm btn-info" (click)="toggleUsers(org.id)">👥</button>
-                    @if (betaMode) {
-                      <button class="btn btn-sm btn-primary" (click)="resetOrganizationPlan(org)" title="Réinitialiser le plan">🔄</button>
-                      @if ((org.trialRenewCount ?? 0) > 0) {
-                        <span class="badge badge-count" title="Nombre de réinitialisations">{{ org.trialRenewCount }}x</span>
-                      }
+                  <td class="actions-cell-table">
+                    <button class="btn btn-sm btn-secondary" (click)="toggleEdit(org)" title="Modifier">✏️</button>
+                    <button class="btn btn-sm btn-info" (click)="toggleUsers(org.id)" title="Utilisateurs">👥</button>
+                    @if (!org.isPaidPlan) {
+                      <button class="btn btn-sm btn-primary" (click)="resetOrganizationPlan(org)" title="Renouveler la période d'essai">🔄</button>
                     }
                     @if (org.enabled === false) {
                       <button class="btn btn-sm btn-success" (click)="enableOrganization(org)" title="Réactiver">✅</button>
@@ -167,15 +192,33 @@ import { environment } from '../../../../environments/environment';
                       • {{ org.userCount }} utilisateur(s)
                     }
                   </p>
+                  @if (org.pricingPlanName || !org.isPaidPlan || (org.trialRenewCount ?? 0) > 0) {
+                    <p class="org-meta plan-meta">
+                      @if (org.pricingPlanName) {
+                        <span>💳 {{ org.pricingPlanName }}</span>
+                      }
+                      @if (!org.isPaidPlan && org.trialExpiresAt) {
+                        <span> · ⏳ Essai jusqu'au {{ formatDate(org.trialExpiresAt) }}</span>
+                      }
+                      @if (isTrialExpired(org)) {
+                        <span class="badge-trial-expired">Essai expiré</span>
+                      }
+                      @if (!org.isPaidPlan || (org.trialRenewCount ?? 0) > 0) {
+                        <span
+                          class="badge-trial-renew"
+                          [class.has-renewals]="(org.trialRenewCount ?? 0) > 0"
+                          title="Période d'essai renouvelée {{ org.trialRenewCount ?? 0 }} fois">
+                          🔄 {{ org.trialRenewCount ?? 0 }} renouvellement{{ (org.trialRenewCount ?? 0) > 1 ? 's' : '' }}
+                        </span>
+                      }
+                    </p>
+                  }
                 </div>
                 <div class="org-actions">
                   <button class="btn btn-sm btn-secondary" (click)="toggleEdit(org)">✏️ Modifier</button>
                   <button class="btn btn-sm btn-secondary" (click)="toggleUsers(org.id)">👥 Utilisateurs</button>
-                  @if (betaMode) {
-                    <button class="btn btn-sm btn-secondary" (click)="resetOrganizationPlan(org)">🔄 Réinitialiser</button>
-                    @if ((org.trialRenewCount ?? 0) > 0) {
-                      <span class="badge badge-count">{{ org.trialRenewCount }}x</span>
-                    }
+                  @if (!org.isPaidPlan) {
+                    <button class="btn btn-sm btn-primary" (click)="resetOrganizationPlan(org)" title="Renouveler la période d'essai">🔄 Renouveler essai</button>
                   }
                   @if (org.enabled === false) {
                     <button class="btn btn-sm btn-success" (click)="enableOrganization(org)">✅ Réactiver</button>
@@ -309,22 +352,7 @@ import { environment } from '../../../../environments/environment';
   `,
   styles: [`
     :host {
-      --neu-bg: var(--neu-bg, #E0E5EC);
-      --neu-extruded: var(--neu-extruded, 9px 9px 16px rgba(163,177,198,0.6), -9px -9px 16px rgba(255,255,255,0.5));
-      --neu-extruded-sm: var(--neu-extruded-sm, 4px 4px 8px rgba(163,177,198,0.6), -4px -4px 8px rgba(255,255,255,0.5));
-      --neu-extruded-hover: var(--neu-extruded-hover, 12px 12px 20px rgba(163,177,198,0.6), -12px -12px 20px rgba(255,255,255,0.5));
-      --neu-inset: var(--neu-inset, inset 4px 4px 8px rgba(163,177,198,0.6), inset -4px -4px 8px rgba(255,255,255,0.5));
-      --neu-inset-deep: var(--neu-inset-deep, inset 6px 6px 12px rgba(163,177,198,0.6), inset -6px -6px 12px rgba(255,255,255,0.5));
-      --neu-radius-container: var(--neu-radius-container, 32px);
-      --neu-radius-inner: var(--neu-radius-inner, 12px);
-      --neu-accent: var(--neu-accent, #6C63FF);
-      --neu-accent-secondary: var(--neu-accent-secondary, #38B2AC);
-      --neu-accent-danger: var(--neu-accent-danger, #E53E3E);
-      --neu-accent-warning: var(--neu-accent-warning, #ED8936);
-      --neu-text-primary: var(--neu-text-primary, #3D4852);
-      --neu-text-muted: var(--neu-text-muted, #6B7280);
-      --neu-text-heading: var(--neu-text-heading, #2D3748);
-      --font-display: var(--font-display, 'Inter', sans-serif);
+      display: block;
     }
 
     .organizations-container {
@@ -888,16 +916,82 @@ import { environment } from '../../../../environments/environment';
       box-shadow: var(--neu-extruded-sm);
     }
 
-    .badge-count {
-      display: inline-block;
-      padding: 0.15rem 0.5rem;
-      border-radius: 20px;
-      font-size: 0.7rem;
+    .badge-trial-renew {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.72rem;
       font-weight: 600;
       background: var(--neu-bg);
       color: var(--neu-text-muted);
-      box-shadow: var(--neu-inset-sm);
+      box-shadow: var(--neu-inset);
       vertical-align: middle;
+    }
+
+    .badge-trial-renew.has-renewals {
+      color: var(--neu-accent);
+    }
+
+    .badge-trial-expired {
+      display: inline-block;
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      background: var(--neu-bg);
+      color: var(--neu-accent-danger);
+      box-shadow: var(--neu-extruded-sm);
+      margin-left: 0.25rem;
+    }
+
+    .plan-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .plan-cell {
+      min-width: 150px;
+    }
+
+    .trial-meta {
+      display: block;
+      font-size: 0.75rem;
+      color: var(--neu-text-muted);
+    }
+
+    .quota-cell-inline, .quota-edit-inline {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+    }
+
+    .quota-edit-inline input {
+      width: 90px;
+      padding: 0.35rem 0.5rem;
+      border: none;
+      border-radius: 8px;
+      background: var(--neu-bg);
+      box-shadow: var(--neu-inset);
+      color: var(--neu-text-primary);
+    }
+
+    .btn-icon-inline {
+      border: none;
+      background: transparent;
+      cursor: pointer;
+      padding: 0.2rem;
+      font-size: 0.85rem;
+    }
+
+    .actions-cell-table {
+      display: flex;
+      gap: 0.35rem;
+      align-items: center;
+      flex-wrap: nowrap;
     }
 
     .org-disabled {
@@ -948,8 +1042,6 @@ import { environment } from '../../../../environments/environment';
 export class OrganizationsComponent implements OnInit {
   private adminService = inject(AdminService);
   private notificationService = inject(NotificationService);
-
-  readonly betaMode = environment.betaMode ?? false;
 
   organizations: Organization[] = [];
   filteredOrganizations: Organization[] = [];
@@ -1117,19 +1209,40 @@ export class OrganizationsComponent implements OnInit {
     this.errorMessage = '';
   }
 
+  isTrialExpired(org: Organization): boolean {
+    if (org.isPaidPlan) return false;
+    if (org.trialPermanentlyExpired) return true;
+    if (!org.trialExpiresAt) return false;
+    return new Date(org.trialExpiresAt) < new Date();
+  }
+
   startQuotaEdit(org: Organization) {
     this.editingQuotaId = org.id;
-    this.editingQuota = org.monthlyQuota || null;
+    this.editingQuota = org.monthlyQuota ?? null;
   }
 
   saveQuota(id: number) {
-    const request: UpdateQuotaRequest = { monthlyQuota: this.editingQuota };
+    const raw: unknown = this.editingQuota;
+    let normalizedQuota: number | null = null;
+    if (raw !== null && raw !== undefined && raw !== '') {
+      const parsed = Number(raw);
+      if (Number.isNaN(parsed)) {
+        this.notificationService.error('Valeur de quota invalide');
+        return;
+      }
+      if (parsed < 0) {
+        this.notificationService.error('Le quota mensuel ne peut pas être négatif');
+        return;
+      }
+      normalizedQuota = Math.floor(parsed);
+    }
+
+    const request: UpdateQuotaRequest = { monthlyQuota: normalizedQuota };
     this.adminService.updateQuota(id, request).subscribe({
       next: () => {
         this.notificationService.success('Quota mis à jour avec succès');
         this.cancelQuotaEdit();
         this.loadOrganizations();
-        this.filterOrganizations(); // Re-filtrer après mise à jour
       },
       error: (err) => {
         const message = err.error?.message || err.message || "Erreur lors de la mise à jour du quota";
@@ -1272,17 +1385,19 @@ export class OrganizationsComponent implements OnInit {
   }
 
   resetOrganizationPlan(org: Organization) {
-    if (!confirm(`Êtes-vous sûr de vouloir réinitialiser le plan de l'organisation "${org.name}" ?\n\nCela va :\n- Prolonger l'accès de 30 jours\n- Remettre son quota de crédits consommés à zéro\n- Réactiver l'organisation si elle était bloquée par manque de quota.`)) {
+    const nextRenewalNumber = (org.trialRenewCount ?? 0) + 1;
+    if (!confirm(`Confirmer le renouvellement n°${nextRenewalNumber} de la période d'essai pour "${org.name}" ?\n\nCela va :\n- Prolonger la période d'essai selon la durée du plan (30 jours par défaut)\n- Remettre la consommation et les alertes de quota à zéro\n- Débloquer l'accès si l'organisation était limitée par son essai ou son quota.`)) {
       return;
     }
 
     this.adminService.resetOrganizationPlan(org.id).subscribe({
-      next: () => {
-        this.notificationService.success(`Le plan de "${org.name}" a été réinitialisé avec succès`);
+      next: (updatedOrg) => {
+        const renewCount = updatedOrg?.trialRenewCount ?? nextRenewalNumber;
+        this.notificationService.success(`Période d'essai de "${org.name}" renouvelée (${renewCount} renouvellement${renewCount > 1 ? 's' : ''})`);
         this.loadOrganizations();
       },
       error: (err) => {
-        const message = err.error?.message || err.message || "Erreur lors de la réinitialisation du plan";
+        const message = err.error?.message || err.message || "Erreur lors du renouvellement de la période d'essai";
         this.errorMessage = message;
         this.notificationService.error(message);
       }

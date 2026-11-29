@@ -1,10 +1,11 @@
 import { Component } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { RouterLink } from '@angular/router';
 
 @Component({
   selector: 'app-access-expired',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, RouterLink],
   template: `
     <div class="expired-page">
       <div class="expired-container">
@@ -29,24 +30,27 @@ import { CommonModule } from '@angular/common';
         <p class="expired-footer">
           Nous vous remercions pour vos retours précieux qui nous aident à améliorer TCI.
         </p>
+
+        <div class="free-tools-box">
+          <p class="free-tools-title">Les outils gratuits restent accessibles sans limite :</p>
+          <div class="free-tools-links">
+            <a routerLink="/recherche/decodage/dz/code" class="contact-item free-tool-link">
+              <span>Décodeur par code (gratuit)</span>
+            </a>
+            <a routerLink="/recherche/decodage/comparateur/code" class="contact-item free-tool-link">
+              <span>Comparateur DZ ↔ UE (gratuit)</span>
+            </a>
+            <a routerLink="/" class="contact-item free-tool-link">
+              <span>Accueil</span>
+            </a>
+          </div>
+        </div>
       </div>
     </div>
   `,
   styles: [`
     :host {
-      --neu-bg: var(--neu-bg, #E0E5EC);
-      --neu-extruded: var(--neu-extruded, 9px 9px 16px rgba(163,177,198,0.6), -9px -9px 16px rgba(255,255,255,0.5));
-      --neu-extruded-hover: var(--neu-extruded-hover, 12px 12px 20px rgba(163,177,198,0.7), -12px -12px 20px rgba(255,255,255,0.6));
-      --neu-extruded-sm: var(--neu-extruded-sm, 5px 5px 10px rgba(163,177,198,0.5), -5px -5px 10px rgba(255,255,255,0.4));
-      --neu-inset: var(--neu-inset, inset 4px 4px 8px rgba(163,177,198,0.5), inset -4px -4px 8px rgba(255,255,255,0.4));
-      --neu-radius-container: var(--neu-radius-container, 32px);
-      --neu-radius-inner: var(--neu-radius-inner, 12px);
-      --neu-accent: var(--neu-accent, #6C63FF);
-      --neu-accent-secondary: var(--neu-accent-secondary, #38B2AC);
-      --neu-text-primary: var(--neu-text-primary, #3D4852);
-      --neu-text-muted: var(--neu-text-muted, #6B7280);
-      --neu-text-heading: var(--neu-text-heading, #2D3748);
-      --font-display: var(--font-display, 'Plus Jakarta Sans', sans-serif);
+      display: block;
     }
 
     .expired-page {
@@ -135,6 +139,25 @@ import { CommonModule } from '@angular/common';
       font-size: 0.8rem;
       color: var(--neu-text-muted);
       margin: 0;
+    }
+    .free-tools-box {
+      margin-top: 1.75rem;
+      padding-top: 1.25rem;
+      border-top: 1px solid rgba(163, 177, 198, 0.35);
+    }
+    .free-tools-title {
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--neu-text-heading);
+      margin: 0 0 0.75rem;
+    }
+    .free-tools-links {
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+    }
+    .free-tool-link {
+      color: #059669;
     }
 
     @media (max-width: 768px) {

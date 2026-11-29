@@ -1,20 +1,30 @@
 package com.tarif.search.controller;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tarif.search.model.ListAnswer;
+import com.tarif.search.model.Position;
+import com.tarif.search.service.NationalLeafResolver;
+import com.tarif.search.service.Position10DzService;
+import com.tarif.search.service.Position6DzService;
+import com.tarif.search.service.TariffPositionService;
+import com.tarif.search.service.ai.JsonUtils;
+import com.tarif.search.service.ai.batch.BatchOwnershipService;
 import com.tarif.search.service.ai.batch.BatchService;
 import com.tarif.search.service.ai.batch.models.BatchResult;
 import com.tarif.search.service.ai.batch.models.BatchStatus;
 import com.tarif.search.service.ai.batch.models.SearchRequest;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 
 /**
  * Contrôleur REST pour gérer les recherches de codes HS par lots (batch).
@@ -32,9 +42,39 @@ import java.util.Map;
 public class BatchSearchController {
 
     private final BatchService batchService;
+    private final Position6DzService position6DzService;
+    private final Position10DzService position10DzService;
+    private final TariffPositionService tariffPositionService;
+    private final BatchOwnershipService batchOwnershipService;
+    private final NationalLeafResolver nationalLeafResolver;
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Autowired
+    public BatchSearchController(
+            BatchService batchService,
+            Position6DzService position6DzService,
+            Position10DzService position10DzService,
+            TariffPositionService tariffPositionService,
+            BatchOwnershipService batchOwnershipService) {
+        this.batchService = batchService;
+        this.position6DzService = position6DzService;
+        this.position10DzService = position10DzService;
+        this.tariffPositionService = tariffPositionService;
+        this.batchOwnershipService = batchOwnershipService;
+        this.nationalLeafResolver = new NationalLeafResolver(
+                position6DzService, position10DzService, tariffPositionService);
+    }
+
+    public BatchSearchController(
+            BatchService batchService,
+            Position6DzService position6DzService,
+            Position10DzService position10DzService,
+            TariffPositionService tariffPositionService) {
+        this(batchService, position6DzService, position10DzService, tariffPositionService, null);
+    }
 
     public BatchSearchController(BatchService batchService) {
-        this.batchService = batchService;
+        this(batchService, null, null, null, null);
     }
 
     /**
@@ -72,15 +112,27 @@ public class BatchSearchController {
                 .body(new BatchSubmitResponse(null, "Erreur: Maximum 1000 recherches par batch", HttpStatus.BAD_REQUEST.value()));
         }
 
+        String normZone = "EU".equalsIgnoreCase(request.getZone()) ? "EU" : "DZ";
+        String normEndpoint = "positions10".equalsIgnoreCase(request.getEndpoint()) ? "positions10" : "positions6";
+        String targetLevel = "positions10".equals(normEndpoint)
+                ? "POSITIONS10"
+                : "POSITIONS6";
+
         // Convertir les requêtes en format attendu par le service
         List<SearchRequest> searchRequests = new ArrayList<>();
+        Map<String, String> searchTermsMap = new LinkedHashMap<>();
         for (SearchItem item : request.getSearches()) {
             SearchRequest searchRequest = SearchRequest.builder()
                 .customId(item.getCustomId())
                 .searchTerm(item.getSearchTerm())
                 .ragContext(item.getRagContext())
+                .targetLevel(targetLevel)
+                .zone(normZone)
                 .build();
             searchRequests.add(searchRequest);
+            if (item.getCustomId() != null && item.getSearchTerm() != null) {
+                searchTermsMap.put(item.getCustomId(), item.getSearchTerm());
+            }
         }
 
         // Créer le batch via le provider actif
@@ -88,7 +140,12 @@ public class BatchSearchController {
             String batchId = batchService.createBatch(searchRequests);
 
             if (batchId != null) {
-                log.info("Batch créé avec succès: {} (provider: {})", batchId, batchService.getActiveProviderName());
+                String currentUserId = getCurrentUserId();
+                if (batchOwnershipService != null && currentUserId != null) {
+                    batchOwnershipService.registerBatch(batchId, currentUserId, normEndpoint, normZone, searchTermsMap);
+                }
+                log.info("Batch créé avec succès: {} (user: {}, provider: {}, targetLevel: {}, zone: {})",
+                        batchId, currentUserId, batchService.getActiveProviderName(), targetLevel, normZone);
                 return ResponseEntity.ok(new BatchSubmitResponse(
                     batchId,
                     "Batch créé avec succès. Utilisez l'ID pour suivre le statut.",
@@ -110,6 +167,29 @@ public class BatchSearchController {
     }
 
     /**
+     * Retourne uniquement la liste des batches soumis par l'utilisateur connecté.
+     */
+    @GetMapping("/my-batches")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<List<UserBatchSummary>> getMyBatches() {
+        String currentUserId = getCurrentUserId();
+        if (currentUserId == null || batchOwnershipService == null) {
+            return ResponseEntity.ok(Collections.emptyList());
+        }
+        List<UserBatchSummary> summaries = batchOwnershipService.listUserBatches(currentUserId)
+                .stream()
+                .map(r -> new UserBatchSummary(
+                        r.batchId(),
+                        r.submittedAt(),
+                        r.endpoint(),
+                        r.zone(),
+                        r.searchTerms()
+                ))
+                .toList();
+        return ResponseEntity.ok(summaries);
+    }
+
+    /**
      * Récupère le statut d'un batch.
      *
      * @param batchId L'ID du batch
@@ -119,6 +199,10 @@ public class BatchSearchController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<BatchStatusResponse> getBatchStatus(@PathVariable String batchId) {
         log.debug("Demande de statut pour le batch: {}", batchId);
+
+        if (!isAuthorizedForBatch(batchId)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
 
         try {
             BatchStatus status = batchService.getBatchStatus(batchId);
@@ -154,8 +238,25 @@ public class BatchSearchController {
      */
     @GetMapping("/results/{batchId}")
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<BatchResultsResponse> getBatchResults(@PathVariable String batchId) {
-        log.debug("Demande de résultats pour le batch: {}", batchId);
+    public ResponseEntity<BatchResultsResponse> getBatchResults(
+            @PathVariable String batchId,
+            @RequestParam(required = false) String endpoint,
+            @RequestParam(required = false) String zone) {
+        log.debug("Demande de résultats pour le batch: {} (endpoint={}, zone={})", batchId, endpoint, zone);
+
+        if (!isAuthorizedForBatch(batchId)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(new BatchResultsResponse(batchId, null, "Accès refusé à ce batch"));
+        }
+
+        BatchOwnershipService.BatchOwnerRecord ownerRecord =
+                batchOwnershipService != null ? batchOwnershipService.findBatch(batchId) : null;
+        String effectiveEndpoint = (endpoint != null && !endpoint.isBlank())
+                ? endpoint
+                : (ownerRecord != null && ownerRecord.endpoint() != null ? ownerRecord.endpoint() : "positions6");
+        String effectiveZone = (zone != null && !zone.isBlank())
+                ? zone
+                : (ownerRecord != null && ownerRecord.zone() != null ? ownerRecord.zone() : "DZ");
 
         try {
             // Récupérer d'abord le statut pour vérifier que le batch est terminé
@@ -184,6 +285,8 @@ public class BatchSearchController {
             List<BatchResult> results = batchService.getBatchResults(batchId);
 
             if (results != null) {
+                enrichAndNormalizeResults(results, effectiveEndpoint, effectiveZone);
+
                 BatchResultsResponse response = new BatchResultsResponse(
                     batchId,
                     results,
@@ -218,6 +321,15 @@ public class BatchSearchController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<Map<String, Object>> cancelBatch(@PathVariable String batchId) {
         log.info("Demande d'annulation du batch: {}", batchId);
+
+        if (!isAuthorizedForBatch(batchId)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of(
+                            "batchId", batchId,
+                            "canceled", false,
+                            "message", "Accès refusé à ce batch"
+                    ));
+        }
 
         try {
             boolean success = batchService.cancelBatch(batchId);
@@ -261,9 +373,92 @@ public class BatchSearchController {
         }
     }
 
+    private void enrichAndNormalizeResults(List<BatchResult> results, String endpoint, String zone) {
+        if (results == null || results.isEmpty()) {
+            return;
+        }
+        boolean isPos10 = "positions10".equalsIgnoreCase(endpoint);
+        String normZone = "EU".equalsIgnoreCase(zone) ? "EU" : "DZ";
+
+        for (BatchResult res : results) {
+            if (res == null || !res.isSuccess() || res.getContent() == null || res.getContent().isBlank()) {
+                continue;
+            }
+            try {
+                String cleaned = JsonUtils.cleanJsonString(res.getContent());
+                List<Position> parsed = JsonUtils.conversionReponseIaToList(cleaned);
+                if (parsed == null || parsed.isEmpty()) {
+                    continue;
+                }
+                // Règle de réponse standardisée (identique à la liste en temps réel)
+                List<ListAnswer> normalized = nationalLeafResolver.answerAll(parsed, normZone, isPos10);
+
+                if (!normalized.isEmpty()) {
+                    res.setContent(objectMapper.writeValueAsString(Map.of("items", normalized)));
+                }
+            } catch (Exception e) {
+                log.debug("Enrichissement batch ignoré pour customId={}: {}", res.getCustomId(), e.getMessage());
+            }
+        }
+    }
+    private boolean isAuthorizedForBatch(String batchId) {
+        if (batchOwnershipService == null) {
+            return true;
+        }
+        String currentUserId = getCurrentUserId();
+        if (currentUserId == null || !batchOwnershipService.isOwnedBy(batchId, currentUserId)) {
+            log.warn("Accès refusé au batch {} pour l'utilisateur {}", batchId, currentUserId);
+            return false;
+        }
+        return true;
+    }
+
+    private String getCurrentUserId() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            return null;
+        }
+        if (auth.getPrincipal() instanceof Jwt jwt) {
+            String sub = jwt.getClaimAsString("sub");
+            if (sub != null && !sub.isBlank()) {
+                return sub.trim();
+            }
+        }
+        String name = auth.getName();
+        if (name != null && !name.isBlank() && !"anonymousUser".equalsIgnoreCase(name)) {
+            return name.trim();
+        }
+        return null;
+    }
+
     // ========================================================================================
     // DTOs (Data Transfer Objects)
     // ========================================================================================
+
+    /**
+     * Résumé d'un batch appartenant à l'utilisateur connecté.
+     */
+    @Data
+    public static class UserBatchSummary {
+        private String batchId;
+        private String submittedAt;
+        private String endpoint;
+        private String zone;
+        private Map<String, String> searchTerms;
+
+        public UserBatchSummary(
+                String batchId,
+                String submittedAt,
+                String endpoint,
+                String zone,
+                Map<String, String> searchTerms) {
+            this.batchId = batchId;
+            this.submittedAt = submittedAt;
+            this.endpoint = endpoint;
+            this.zone = zone;
+            this.searchTerms = searchTerms;
+        }
+    }
 
     /**
      * Requête pour soumettre un batch de recherches.
@@ -271,6 +466,8 @@ public class BatchSearchController {
     @Data
     public static class BatchSearchRequest {
         private List<SearchItem> searches;
+        private String endpoint; // "positions6" ou "positions10"
+        private String zone;     // "DZ" ou "EU"
     }
 
     /**

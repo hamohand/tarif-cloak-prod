@@ -1,8 +1,9 @@
-import { Injectable } from '@angular/core';
+import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse, HttpResponse } from '@angular/common/http';
 import { BehaviorSubject, Observable, throwError } from 'rxjs';
 import { catchError, map, shareReplay, tap } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
+import { OrganizationCreditsService } from '../../core/services/organization-credits.service';
 
 export interface RegulatoryData {
   dd?: string;
@@ -54,6 +55,44 @@ export interface GuestQuotaStatus {
   reason?: string | null;
 }
 
+export type DecodeBatchRef = 'HS6' | 'DZ' | 'EU' | 'COMPARE';
+
+export interface DecodeBatchItem {
+  input: string;
+  result: DecodeResult | null;
+  comparison: Hs6ComparisonResult | null;
+  error: string | null;
+}
+
+export interface RetainedCodeSummary {
+  code: string;
+  formattedCode: string;
+  description: string;
+  plusSolide: boolean;
+}
+
+export interface NeighborAlternative {
+  code: string;
+  formattedCode: string;
+  description: string;
+  verdict: 'ECARTE' | 'AUSSI_PLAUSIBLE' | 'PLUS_PLAUSIBLE';
+  raison: string;
+  source: string;
+  question: string | null;
+  precisionSuggestion: string | null;
+}
+
+export interface NeighborComparisonResponse {
+  termeRecherche: string;
+  zone: string;
+  statut: 'CONFIRME' | 'A_VERIFIER';
+  synthese: string;
+  codeRetenuPlusSolide: string | null;
+  codesRetenus: RetainedCodeSummary[];
+  alternatives: NeighborAlternative[];
+  message: string | null;
+}
+
 export class ApiSearchError extends Error {
   constructor(message: string, public readonly status: number) {
     super(message);
@@ -77,6 +116,7 @@ export class SearchService {
   private decodeCache = new Map<string, Observable<DecodeResult>>();
   private decodeP10Cache = new Map<string, Observable<DecodeResult>>();
   private compareCache = new Map<string, Observable<Hs6ComparisonResult>>();
+  private orgCredits = inject(OrganizationCreditsService);
 
   constructor(private http: HttpClient) { }
 
@@ -179,13 +219,34 @@ export class SearchService {
     return req$;
   }
 
+  /**
+   * Décodage par liste de codes (comptes connectés, gratuit, 200 codes max).
+   * ref : HS6, DZ (P10), EU (NC8) ou COMPARE (concordance HS6 DZ/UE).
+   */
+  decodeBatch(ref: DecodeBatchRef, codes: string[]): Observable<DecodeBatchItem[]> {
+    return this.http.post<DecodeBatchItem[]>(`${this.decodeP10ApiUrl}/batch`, { ref, codes }).pipe(
+      map(items => (Array.isArray(items) ? items : [])),
+      catchError(err => this.handleError(err))
+    );
+  }
+
+  /**
+   * @param listFormat Recherche par listes : demande au serveur la réponse standardisée (`format=liste`),
+   *   identique à la liste batch (code retenu, ou code SH6 / position 4 « à préciser »).
+   *   La recherche unitaire n'en a pas besoin (elle décode elle-même la hiérarchie complète).
+   */
   searchCodes(
     searchTerm: string,
     endpoint: 'positions6' | 'positions10' = 'positions6',
-    zone: string = 'DZ'
+    zone: string = 'DZ',
+    listFormat: boolean = false
   ): Observable<any[]> {
+    const params: Record<string, string> = { termeRecherche: searchTerm, zone };
+    if (listFormat) {
+      params['format'] = 'liste';
+    }
     return this.http.get<any[]>(`${this.apiUrl}/${endpoint}`, {
-      params: { termeRecherche: searchTerm, zone },
+      params,
       observe: 'response'
     }).pipe(
       tap((resp: HttpResponse<any[]>) => {
@@ -203,6 +264,7 @@ export class SearchService {
             expiresAtMs: Date.now() + 115_000
           };
         }
+        this.orgCredits.consumeOptimistic(endpoint);
       }),
       map((resp: HttpResponse<any[]>) => {
         const body = resp.body;
@@ -212,6 +274,24 @@ export class SearchService {
         }
         return body;
       }),
+      catchError(err => this.handleError(err))
+    );
+  }
+
+  /**
+   * Contre-vérification comparative (« Comparer avec les codes voisins », 5 crédits, comptes connectés).
+   */
+  compareNeighbors(
+    termeRecherche: string,
+    zone: string,
+    codesRetenus: string[]
+  ): Observable<NeighborComparisonResponse> {
+    return this.http.post<NeighborComparisonResponse>(`${this.apiUrl}/comparer`, {
+      termeRecherche,
+      zone,
+      codesRetenus
+    }).pipe(
+      tap(() => this.orgCredits.consumeOptimistic('/recherche/comparer')),
       catchError(err => this.handleError(err))
     );
   }
@@ -263,6 +343,7 @@ export class SearchService {
     } else if (error.status === 403) {
       errorMessage = 'Accès refusé. Vous n\'avez pas les permissions nécessaires.';
     } else if (error.status === 429) {
+      this.orgCredits.refreshNow();
       if (backendMessage && backendMessage.includes('Essai gratuit')) {
         this.guestTrialsRemaining$.next(0);
         errorMessage = backendMessage;

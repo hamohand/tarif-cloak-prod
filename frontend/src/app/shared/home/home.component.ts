@@ -5,6 +5,7 @@ import { combineLatest, of } from 'rxjs';
 import { catchError, distinctUntilChanged, map, switchMap } from 'rxjs/operators';
 import { AuthService } from '../../core/services/auth.service';
 import { OrganizationAccountService } from '../../core/services/organization-account.service';
+import { EditionService } from '../../core/services/edition.service';
 import { SearchStateService, TariffZone } from '../../tarif/services/search-state.service';
 import { environment } from '../../../environments/environment';
 
@@ -154,11 +155,11 @@ import { environment } from '../../../environments/environment';
       @if ((showRequestButtons$ | async) && !isBetaMode) {
         <section class="secondary-tools" aria-label="Outils de traitement groupé et gestion">
           @if (canMakeRequests$ | async) {
-            <a routerLink="/recherche/searchListLots" class="secondary-card">
+            <a routerLink="/recherche/code/dz/liste" class="secondary-card">
               <h3>Recherche sur liste de produits</h3>
               <p>Importez un tableau de désignations pour qualifier plusieurs lignes en une opération.</p>
             </a>
-            <a routerLink="/recherche/batch-search" class="secondary-card">
+            <a routerLink="/recherche/code/dz/batch" class="secondary-card">
               <h3>Traitement par lots</h3>
               <p>Soumettez un volume important de marchandises en traitement différé.</p>
             </a>
@@ -180,6 +181,7 @@ import { environment } from '../../../environments/environment';
       <footer class="home-footer">
         <p>Développement d'applications pour les entreprises — Auto-entreprise Hamroun<br>
         Contact : mohhamroun&#64;gmail.com · WhatsApp : +213 5 60 96 80 66</p>
+        <span class="edition-tag">TCI · {{ appEdition() }}</span>
       </footer>
     </div>
   `,
@@ -540,6 +542,15 @@ import { environment } from '../../../environments/environment';
 
     .home-footer p { margin: 0; font-size: 0.8rem; color: #64748B; line-height: 1.6; }
 
+    .edition-tag {
+      display: inline-block;
+      margin-top: 0.45rem;
+      font-family: var(--font-mono, 'JetBrains Mono', monospace);
+      font-size: 0.7rem;
+      color: #475569;
+      letter-spacing: 0.04em;
+    }
+
     @media (max-width: 860px) {
       .trichotomy-grid { grid-template-columns: 1fr; }
     }
@@ -552,6 +563,7 @@ export class HomeComponent {
   private router = inject(Router);
 
   isBetaMode = environment.betaMode === true;
+  appEdition = inject(EditionService).edition;
 
   isAuthenticated$ = this.authService.isAuthenticated();
   isOrganizationAccount$ = this.authService.isOrganizationAccount();
@@ -594,11 +606,12 @@ export class HomeComponent {
   }
 
   openSearch(): void {
-    this.router.navigate(['/recherche/search-position10']);
+    const ref = this.state.zone === 'EU' ? 'ue' : 'dz';
+    this.router.navigate(['/recherche/code', ref, 'produit']);
   }
 
   openDecoder(compareMode: boolean): void {
-    this.state.compareMode = compareMode;
-    this.router.navigate(['/recherche/decode-p10']);
+    const ref = compareMode ? 'comparateur' : (this.state.zone === 'EU' ? 'ue' : 'dz');
+    this.router.navigate(['/recherche/decodage', ref, 'code']);
   }
 }

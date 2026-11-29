@@ -2,7 +2,7 @@
   <div class="page-header">
     <h1>🔍 Recherche par Lots (Batch)</h1>
     <p class="subtitle">
-      Recherchez des codes HS pour plusieurs produits simultanément avec une réduction de 50% sur les coûts
+      Recherchez des codes douaniers ({{ nationalCodeShortLabel }} ou HS-06) pour plusieurs produits simultanément avec une réduction de 50% sur les coûts API
     </p>
   </div>
 
@@ -11,6 +11,14 @@
     <div class="submission-panel">
       <div class="card">
         <h2>📤 Soumettre un nouveau batch</h2>
+
+        <!-- Référentiel fixé par la barre de navigation (HS6 / P10 DZ / NC8 UE) -->
+        <div class="search-mode-summary">
+          <span class="search-mode-title">Référentiel</span>
+          <strong class="summary-value">{{ selectedModeSummary }}</strong>
+          <span class="mode-cost-pill">Demi-tarif</span>
+          <span class="summary-hint">Changez de référentiel dans la barre ci-dessus.</span>
+        </div>
 
         <!-- Option 1 : Saisie manuelle -->
         <div class="input-section">
@@ -53,6 +61,7 @@
 
         <!-- Bouton de soumission -->
         <button
+          type="button"
           (click)="submitBatch()"
           [disabled]="isSubmitting || (!manualSearchTerms.trim() && !fileContent)"
           class="btn btn-primary btn-submit"
@@ -91,13 +100,22 @@
             (click)="selectBatch(batch)"
           >
             <div class="batch-header">
-              <span class="batch-id">{{ batch.batchId }}</span>
+              <div class="batch-header-left">
+                <span
+                  class="batch-mode-badge"
+                  [class.mode-p10]="batch.endpoint === 'positions10' && batch.zone !== 'EU'"
+                  [class.mode-eu]="batch.endpoint === 'positions10' && batch.zone === 'EU'"
+                >
+                  {{ getBatchModeBadge(batch) }}
+                </span>
+                <span class="batch-id">{{ batch.batchId }}</span>
+              </div>
               <span
                 class="batch-status"
-                [class.status-in-progress]="batch.status?.status === 'in_progress'"
+                [class.status-in-progress]="!batch.status || batch.status.status === 'in_progress'"
                 [class.status-ended]="batch.status?.status === 'ended'"
               >
-                {{ batch.status?.status === 'in_progress' ? '⏳ En cours' : '✅ Terminé' }}
+                {{ (!batch.status || batch.status.status === 'in_progress') ? '⏳ En cours' : '✅ Terminé' }}
               </span>
             </div>
             <div class="batch-info">
@@ -120,13 +138,15 @@
           <h2>🔎 Détails du batch</h2>
           <div class="details-actions">
             <button
-              *ngIf="selectedBatch.status?.status === 'in_progress'"
+              type="button"
+              *ngIf="!selectedBatch.status || selectedBatch.status.status === 'in_progress'"
               (click)="refreshBatchStatus(selectedBatch.batchId)"
               class="btn btn-sm btn-secondary"
             >
               🔄 Actualiser
             </button>
             <button
+              type="button"
               *ngIf="selectedBatch.status?.status === 'in_progress'"
               (click)="cancelBatch(selectedBatch.batchId)"
               class="btn btn-sm btn-danger"
@@ -134,11 +154,12 @@
               ❌ Annuler
             </button>
             <button
-              *ngIf="selectedBatch.results"
-              (click)="downloadResultsAsCsv(selectedBatch)"
-              class="btn btn-sm btn-success"
+              type="button"
+              *ngIf="selectedBatch.status?.status === 'ended' && !selectedBatch.results && !isLoadingResults"
+              (click)="loadBatchResults(selectedBatch.batchId)"
+              class="btn btn-sm btn-secondary"
             >
-              📥 Télécharger CSV
+              🔄 Charger les résultats
             </button>
           </div>
         </div>
@@ -147,6 +168,16 @@
           <div class="metadata-item">
             <strong>ID:</strong>
             <code>{{ selectedBatch.batchId }}</code>
+          </div>
+          <div class="metadata-item">
+            <strong>Type:</strong>
+            <span
+              class="batch-mode-badge"
+              [class.mode-p10]="selectedBatch.endpoint === 'positions10' && selectedBatch.zone !== 'EU'"
+              [class.mode-eu]="selectedBatch.endpoint === 'positions10' && selectedBatch.zone === 'EU'"
+            >
+              {{ getBatchModeBadge(selectedBatch) }}
+            </span>
           </div>
           <div class="metadata-item">
             <strong>Soumis le:</strong>
@@ -181,47 +212,20 @@
               <span class="summary-label">Erreurs:</span>
               <span class="summary-value">{{ selectedBatch.results.errorCount }}</span>
             </div>
-          </div>
-
-          <div class="results-list">
-            <div *ngFor="let result of selectedBatch.results.results" class="result-item">
-              <div class="result-header">
-                <div class="result-info">
-                  <span class="result-search-term" *ngIf="selectedBatch.searchTermsMap?.get(result.customId) as searchTerm">
-                    🔍 {{ searchTerm }}
-                  </span>
-                  <span class="result-id">{{ result.customId }}</span>
-                </div>
-                <span
-                  class="result-status"
-                  [class.status-success]="result.resultType === 'succeeded'"
-                  [class.status-error]="result.resultType === 'errored'"
-                >
-                  {{ result.resultType === 'succeeded' ? '✅ Succès' : '❌ Erreur' }}
-                </span>
-              </div>
-
-              <div *ngIf="result.resultType === 'succeeded' && result.content" class="result-content">
-                <div *ngFor="let code of parseResultContent(result.content)" class="hs-code">
-                  <div class="code-value">
-                    <strong>Code HS:</strong> {{ code.code }}
-                  </div>
-                  <div *ngIf="code.justification" class="code-justification">
-                    <strong>Justification:</strong> {{ code.justification }}
-                  </div>
-                </div>
-                <div class="result-tokens">
-                  <small>📊 Tokens: {{ result.inputTokens }} entrée / {{ result.outputTokens }} sortie</small>
-                </div>
-              </div>
-
-              <div *ngIf="result.resultType === 'errored'" class="result-error">
-                <strong>Erreur:</strong> {{ result.errorMessage }}
-              </div>
+            <div class="summary-item">
+              <span class="summary-label">Tokens:</span>
+              <span class="summary-value">{{ getTokenTotals(selectedBatch).input }} entrée / {{ getTokenTotals(selectedBatch).output }} sortie</span>
             </div>
           </div>
-        </div>
 
+          <!-- Tableau commun des listes (identique à la liste en temps réel) -->
+          <app-list-answers-panel
+            [rows]="selectedBatch.rows || []"
+            [mode]="selectedBatch.endpoint || 'positions6'"
+            [zone]="selectedBatch.zone || 'DZ'"
+            [baseFileName]="'batch-' + selectedBatch.batchId">
+          </app-list-answers-panel>
+        </div>
         <!-- Message si pas encore de résultats -->
         <div *ngIf="!selectedBatch.results && selectedBatch.status?.status === 'in_progress'" class="waiting">
           <div class="spinner"></div>

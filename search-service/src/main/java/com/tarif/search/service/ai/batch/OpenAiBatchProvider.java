@@ -3,6 +3,7 @@ package com.tarif.search.service.ai.batch;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tarif.search.service.ai.AiPrompts;
+import com.tarif.search.service.ai.OpenAiService;
 import com.tarif.search.service.ai.batch.models.BatchResult;
 import com.tarif.search.service.ai.batch.models.BatchStatus;
 import com.tarif.search.service.ai.batch.models.SearchRequest;
@@ -38,21 +39,33 @@ public class OpenAiBatchProvider implements BatchProvider {
     private final String apiKey;
     private final String model;
     private final String baseUrl;
+    private final String reasoningEffort;
     private final ObjectMapper objectMapper;
     private final int maxTokens = 4096;
     private final float temperature = 0.0F;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public OpenAiBatchProvider(
             RestTemplate restTemplate,
             @Value("${ai.openai.api-key:}") String apiKey,
-            @Value("${ai.openai.model:gpt-4o-mini}") String model,
-            @Value("${ai.openai.base-url:https://api.openai.com/v1}") String baseUrl) {
+            @Value("${ai.openai.model:gpt-4.1-mini}") String model,
+            @Value("${ai.openai.base-url:https://api.openai.com/v1}") String baseUrl,
+            @Value("${ai.openai.reasoning-effort:}") String reasoningEffort) {
         this.restTemplate = restTemplate;
         this.apiKey = apiKey;
         this.model = model;
         this.baseUrl = baseUrl;
+        this.reasoningEffort = reasoningEffort != null ? reasoningEffort.trim() : "";
         this.objectMapper = new ObjectMapper();
         log.info("OpenAiBatchProvider initialisé avec le modèle: {}", model);
+    }
+
+    public OpenAiBatchProvider(
+            RestTemplate restTemplate,
+            String apiKey,
+            String model,
+            String baseUrl) {
+        this(restTemplate, apiKey, model, baseUrl, "");
     }
 
     /**
@@ -165,11 +178,21 @@ public class OpenAiBatchProvider implements BatchProvider {
                     endedAt = root.path("completed_at").asText();
                 }
 
-                // Stocker output_file_id dans resultsUrl pour le téléchargement ultérieur
-                String outputFileId = null;
+                // Stocker output_file_id (et éventuellement error_file_id) dans resultsUrl pour le téléchargement
+                List<String> fileIds = new ArrayList<>();
                 if (root.has("output_file_id") && !root.path("output_file_id").isNull()) {
-                    outputFileId = root.path("output_file_id").asText();
+                    String outId = root.path("output_file_id").asText("").trim();
+                    if (!outId.isEmpty()) {
+                        fileIds.add(outId);
+                    }
                 }
+                if (root.has("error_file_id") && !root.path("error_file_id").isNull()) {
+                    String errId = root.path("error_file_id").asText("").trim();
+                    if (!errId.isEmpty()) {
+                        fileIds.add(errId);
+                    }
+                }
+                String combinedFileIds = fileIds.isEmpty() ? null : String.join(",", fileIds);
 
                 BatchStatus status = BatchStatus.builder()
                     .id(batchId)
@@ -177,7 +200,7 @@ public class OpenAiBatchProvider implements BatchProvider {
                     .requestCounts(counts)
                     .createdAt(createdAt)
                     .endedAt(endedAt)
-                    .resultsUrl(outputFileId) // output_file_id stocké ici
+                    .resultsUrl(combinedFileIds) // output_file_id[,error_file_id] stocké ici
                     .provider("openai")
                     .build();
 
@@ -211,8 +234,14 @@ public class OpenAiBatchProvider implements BatchProvider {
             return Collections.emptyList();
         }
 
-        String outputFileId = status.getResultsUrl();
-        return downloadAndParseResults(outputFileId);
+        List<BatchResult> allResults = new ArrayList<>();
+        for (String fileId : status.getResultsUrl().split(",")) {
+            String trimmedId = fileId.trim();
+            if (!trimmedId.isEmpty()) {
+                allResults.addAll(downloadAndParseResults(trimmedId));
+            }
+        }
+        return allResults;
     }
 
     /**
@@ -272,9 +301,11 @@ public class OpenAiBatchProvider implements BatchProvider {
                 ? request.getCustomId()
                 : "search-" + i;
 
-            String prompt = AiPrompts.buildUserPrompt(
-                request.getRagContext() != null ? request.getRagContext() : "",
-                request.getSearchTerm()
+            String prompt = AiPrompts.buildBatchUserPrompt(
+                request.getRagContext(),
+                request.getSearchTerm(),
+                request.getTargetLevel(),
+                request.getZone()
             );
 
             Map<String, Object> batchRequest = new LinkedHashMap<>();
@@ -282,14 +313,26 @@ public class OpenAiBatchProvider implements BatchProvider {
             batchRequest.put("method", "POST");
             batchRequest.put("url", "/v1/chat/completions");
 
+            String systemMsg = (request.getRagContext() != null && request.getRagContext().contains("Code ="))
+                    ? AiPrompts.getSystemMessage(true, request.getTargetLevel())
+                    : AiPrompts.getBatchSystemMessage(request.getTargetLevel(), request.getZone());
+
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("model", model);
             body.put("messages", List.of(
-                Map.of("role", "system", "content", AiPrompts.getSystemMessage(true, null)),
+                Map.of("role", "system", "content", systemMsg),
                 Map.of("role", "user", "content", prompt)
             ));
-            body.put("max_tokens", maxTokens);
-            body.put("temperature", temperature);
+            if (OpenAiService.isReasoningModel(model)) {
+                body.put("max_completion_tokens", maxTokens);
+                if (reasoningEffort != null && !reasoningEffort.isBlank()) {
+                    body.put("reasoning_effort", reasoningEffort.toLowerCase());
+                }
+            } else {
+                body.put("max_tokens", maxTokens);
+                body.put("temperature", temperature);
+            }
+            body.put("response_format", Map.of("type", "json_object"));
 
             batchRequest.put("body", body);
 

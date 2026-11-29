@@ -78,6 +78,24 @@ public class GlobalExceptionHandler {
                 .body(response);
     }
 
+    /**
+     * Gère les exceptions d'état invalide (ex: opération non autorisée sur le plan actuel).
+     * Renvoie une réponse HTTP 409 (Conflict) avec un message d'erreur.
+     */
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<Map<String, Object>> handleIllegalStateException(IllegalStateException ex) {
+        log.warn("État invalide: {}", ex.getMessage());
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("error", "CONFLICT");
+        response.put("message", ex.getMessage());
+        response.put("status", HttpStatus.CONFLICT.value());
+
+        return ResponseEntity
+                .status(HttpStatus.CONFLICT)
+                .body(response);
+    }
+
     @ExceptionHandler(UserNotAssociatedException.class)
     public ResponseEntity<Map<String, Object>> handleUserNotAssociatedException(UserNotAssociatedException ex) {
         log.warn("Utilisateur non associé à une organisation: {}", ex.getMessage());

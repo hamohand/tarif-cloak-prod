@@ -29,17 +29,23 @@ public class AiService {
         this.openAiService = openAiService;
         this.anthropicService = anthropicService;
         this.ollamaService = ollamaService;
-        this.activeProvider = activeProvider;
-        log.info("AiService initialisé avec le provider: {}", activeProvider);
+        this.activeProvider = (activeProvider != null && !activeProvider.isBlank())
+                ? activeProvider.trim()
+                : "openai";
+        log.info("AiService initialisé avec le provider: {}", this.activeProvider);
     }
 
     /**
      * Recherche les positions pertinentes en utilisant l'IA.
      */
     public List<Position> promptEtReponse(String titre, String termeRecherche, List<Position> listePositions, boolean withJustification) {
+        return promptEtReponse(titre, termeRecherche, listePositions, withJustification, false);
+    }
+
+    public List<Position> promptEtReponse(String titre, String termeRecherche, List<Position> listePositions, boolean withJustification, boolean allowFastModel) {
         StringBuilder leRAG = creerContexteRAG(titre, listePositions);
         // AiProviderException remonte librement pour permettre le retry dans executeWithRetry
-        String reponseIaJson = obtenirReponseJsonDeIA(titre, leRAG, termeRecherche, withJustification);
+        String reponseIaJson = obtenirReponseJsonDeIA(titre, leRAG, termeRecherche, withJustification, allowFastModel);
         String jsonNettoye = JsonUtils.cleanJsonString(reponseIaJson);
 
         if (!JsonUtils.isValidJson(jsonNettoye)) {
@@ -55,10 +61,14 @@ public class AiService {
         }
     }
 
-    private String obtenirReponseJsonDeIA(String titre, StringBuilder ragString, String termeRecherche, boolean withJustification) {
+    private String obtenirReponseJsonDeIA(String titre, StringBuilder ragString, String termeRecherche, boolean withJustification, boolean allowFastModel) {
         String prompt = AiPrompts.buildUserPrompt(ragString.toString(), termeRecherche);
         int maxTokens = AiPrompts.getMaxTokensForLevel(withJustification);
-        log.debug("{} - max_tokens={}, justification={}, prompt ({} chars):\n{}", titre, maxTokens, withJustification, prompt.length(), prompt);
+        log.debug("{} - max_tokens={}, justification={}, allowFastModel={}, prompt ({} chars):\n{}",
+                titre, maxTokens, withJustification, allowFastModel, prompt.length(), prompt);
+        if (allowFastModel) {
+            return getActiveProvider().demanderAiAide(titre, prompt, withJustification, titre, true);
+        }
         return getActiveProvider().demanderAiAide(titre, prompt, withJustification, titre);
     }
 
@@ -122,6 +132,20 @@ public class AiService {
             resultatAffiche.append("Terme insuffisant, aucune réponse trouvée. Donnez plus de précisions.");
         }
         return resultatAffiche;
+    }
+
+    /**
+     * Exécute un appel JSON libre sur le modèle principal du provider actif.
+     */
+    public String completeJson(String titre, String systemPrompt, String userPrompt, int maxTokens) {
+        return completeJson(titre, systemPrompt, userPrompt, maxTokens, false);
+    }
+
+    /**
+     * Exécute un appel JSON libre, en autorisant le modèle rapide si {@code allowFastModel} vaut true.
+     */
+    public String completeJson(String titre, String systemPrompt, String userPrompt, int maxTokens, boolean allowFastModel) {
+        return getActiveProvider().completeJson(titre, systemPrompt, userPrompt, maxTokens, allowFastModel);
     }
 
     /**

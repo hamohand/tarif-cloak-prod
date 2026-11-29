@@ -413,6 +413,8 @@ public class InvoiceService {
             case "/recherche/chapitres" -> "Recherche par chapitres";
             case "/recherche/positions4" -> "Recherche par positions (4 chiffres)";
             case "/recherche/positions6" -> "Recherche par positions (6 chiffres)";
+            case "/recherche/positions10" -> "Recherche par positions (10 chiffres)";
+            case "/recherche/comparer" -> "Comparaison avec les codes voisins";
             default -> "Requête API: " + endpoint;
         };
     }
@@ -1088,7 +1090,7 @@ public class InvoiceService {
         long totalTokens = usageLogs.stream()
                 .mapToLong(log -> log.getTokensUsed() != null ? log.getTokensUsed() : 0)
                 .sum();
-        Integer planQuota = plan.getMonthlyQuota();
+        Integer planQuota = organization.getMonthlyQuota();
 
         // Générer le numéro de facture
         YearMonth yearMonth = YearMonth.from(startDate);
@@ -1205,7 +1207,7 @@ public class InvoiceService {
         long totalTokens = usageLogs.stream()
                 .mapToLong(log -> log.getTokensUsed() != null ? log.getTokensUsed() : 0)
                 .sum();
-        Integer planQuota = plan.getMonthlyQuota();
+        Integer planQuota = organization.getMonthlyQuota();
 
         YearMonth yearMonth = YearMonth.from(startDate);
         String baseNumber = generateInvoiceNumber(organizationId, yearMonth.getYear(), yearMonth.getMonthValue()) + "-TRIAL";

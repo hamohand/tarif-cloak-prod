@@ -1,13 +1,15 @@
-import { Component, inject, OnDestroy, OnInit } from '@angular/core';
+import { Component, EventEmitter, inject, Input, OnDestroy, OnInit, Output } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { OAuthService } from 'angular-oauth2-oidc';
-import { defer, forkJoin, of, Subscription } from 'rxjs';
-import { catchError, map, retry, switchMap } from 'rxjs/operators';
-import { RegulatoryData, SearchService } from '../services/search.service';
+import { AuthService } from '../../core/services/auth.service';
+import { defer, forkJoin, Observable, of, Subscription } from 'rxjs';
+import { catchError, map, retry, shareReplay, switchMap } from 'rxjs/operators';
+import { DecodeResult, NeighborAlternative, NeighborComparisonResponse, RegulatoryData, SearchService } from '../services/search.service';
 import { SearchResultItem, SearchStateService, TariffZone } from '../services/search-state.service';
 import { CustomsCardComponent } from '../components/customs-card/customs-card.component';
+import { environment } from '../../../environments/environment';
 
 interface GroupedP10 {
   code: string;
@@ -42,7 +44,8 @@ interface GroupedP4 {
   standalone: true,
   imports: [CommonModule, FormsModule, RouterLink, CustomsCardComponent],
   template: `
-    <div class="search-container">
+    <div class="search-container" [class.embedded]="embedded">
+      @if (!embedded) {
       <!-- Bandeau aperçu découverte pour visiteurs non connectés -->
       @if (!isAuthenticated) {
         <div class="guest-banner">
@@ -89,6 +92,7 @@ interface GroupedP4 {
           <button type="button" class="example-chip" (click)="searchExample(ex)">{{ ex }}</button>
         }
       </div>
+      }
 
       @if (isLoading) {
         <div class="loading">{{ loadingStageLabel }}</div>
@@ -101,6 +105,14 @@ interface GroupedP4 {
             <div class="error-actions">
               <a routerLink="/auth/register" class="error-cta">Créer un compte entreprise gratuit →</a>
               <a routerLink="/auth/login" class="error-link">Se connecter</a>
+            </div>
+          } @else if (errorStatus === 429) {
+            <div class="error-actions">
+              <a routerLink="/recherche/decodage/dz/code" class="error-free-btn">Décodage par code (gratuit)</a>
+              <a routerLink="/recherche/decodage/comparateur/code" class="error-free-btn">Comparateur de codes DZ ↔ UE (gratuit)</a>
+              @if (isOrganizationAccount && !isBetaMode) {
+                <a routerLink="/choose-plan" class="error-cta">Gérer mon plan</a>
+              }
             </div>
           }
         </div>
@@ -235,6 +247,138 @@ interface GroupedP4 {
               }
             </div>
           }
+
+          @if (!embedded && groupedResults.length > 0) {
+            <div class="neighbor-compare-section">
+              @if (isAuthenticated) {
+                <div class="neighbor-compare-bar">
+                  <button
+                    type="button"
+                    class="neighbor-compare-btn"
+                    (click)="compareWithNeighbors()"
+                    [disabled]="isComparingNeighbors || !!comparisonResult">
+                    {{ isComparingNeighbors
+                      ? 'Analyse comparative en cours...'
+                      : (comparisonResult ? 'Comparaison avec les codes voisins effectuée' : 'Comparer avec les codes voisins (5 crédits)') }}
+                  </button>
+                  <span class="neighbor-compare-hint">
+                    Contre-vérifie jusqu'à 3 codes SH6 concurrents à partir des libellés et notes légales de la nomenclature.
+                  </span>
+                </div>
+              } @else {
+                <div class="neighbor-compare-bar guest">
+                  <button
+                    type="button"
+                    class="neighbor-compare-btn disabled-guest"
+                    disabled
+                    title="Créez un compte gratuit pour comparer avec les codes voisins">
+                    Comparer avec les codes voisins (5 crédits)
+                  </button>
+                  <span class="neighbor-compare-guest-msg">
+                    Créez un compte gratuit pour comparer avec les codes voisins ·
+                    <a routerLink="/auth/register" class="neighbor-guest-link">Créer un compte gratuit →</a>
+                  </span>
+                </div>
+              }
+
+              @if (comparisonError) {
+                <div class="neighbor-error">{{ comparisonError }}</div>
+              }
+
+              @if (comparisonResult) {
+                <div class="neighbor-panel" [class.needs-review]="comparisonResult.statut === 'A_VERIFIER'">
+                  <div class="neighbor-panel-header">
+                    <span class="neighbor-status-badge"
+                          [class.confirmed]="comparisonResult.statut === 'CONFIRME'"
+                          [class.review]="comparisonResult.statut === 'A_VERIFIER'">
+                      {{ comparisonResult.statut === 'A_VERIFIER' ? '⚠️ À vérifier' : '✅ Confirmé' }}
+                    </span>
+                    @if (comparisonResult.codesRetenus.length > 1 && comparisonResult.codeRetenuPlusSolide) {
+                      <span class="neighbor-strongest">
+                        Code retenu le plus solide : <strong>{{ formatHs6Code(comparisonResult.codeRetenuPlusSolide) }}</strong>
+                      </span>
+                    }
+                  </div>
+
+                  @if (comparisonResult.synthese) {
+                    <p class="neighbor-synthese">{{ comparisonResult.synthese }}</p>
+                  }
+
+                  @if (comparisonResult.alternatives.length === 0) {
+                    <p class="neighbor-empty">{{ comparisonResult.message || 'Aucun code voisin crédible trouvé.' }}</p>
+                  } @else {
+                    <div class="neighbor-table-wrap">
+                      <table class="neighbor-table">
+                        <thead>
+                          <tr>
+                            <th>Alternative SH6</th>
+                            <th>Libellé officiel</th>
+                            <th>Verdict</th>
+                            <th>Raison</th>
+                            <th>Source</th>
+                            <th>Question à se poser</th>
+                            <th>Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (alt of comparisonResult.alternatives; track alt.code) {
+                            <tr [class.alt-highlight]="alt.verdict !== 'ECARTE'">
+                              <td class="code-cell p10">{{ alt.formattedCode || formatHs6Code(alt.code) }}</td>
+                              <td class="desc-cell">{{ alt.description }}</td>
+                              <td class="verdict-cell">
+                                <span class="verdict-badge"
+                                      [class.verdict-plus]="alt.verdict === 'PLUS_PLAUSIBLE'"
+                                      [class.verdict-equal]="alt.verdict === 'AUSSI_PLAUSIBLE'"
+                                      [class.verdict-rejected]="alt.verdict === 'ECARTE'">
+                                  {{ verdictLabel(alt.verdict) }}
+                                </span>
+                              </td>
+                              <td>{{ alt.raison }}</td>
+                              <td class="source-cell">{{ alt.source || '—' }}</td>
+                              <td class="question-cell">{{ alt.question || '—' }}</td>
+                              <td class="actions-cell">
+                                <button type="button" class="alt-action-btn decode" (click)="decodeAlternative(alt)">
+                                  Décoder
+                                </button>
+                                <button type="button" class="alt-action-btn relaunch" (click)="openRelaunchWithPrecision(alt)">
+                                  Relancer avec cette précision
+                                </button>
+                              </td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  @if (pendingRelaunchAlt) {
+                    <div class="relaunch-box">
+                      <div class="relaunch-box-title">
+                        Relancer la recherche en précisant la désignation (vs {{ pendingRelaunchAlt.formattedCode }}) :
+                      </div>
+                      @if (pendingRelaunchAlt.question) {
+                        <div class="relaunch-box-question">{{ pendingRelaunchAlt.question }}</div>
+                      }
+                      <div class="relaunch-box-form">
+                        <input
+                          type="text"
+                          [(ngModel)]="relaunchQuery"
+                          class="relaunch-input"
+                          (keydown.enter)="confirmRelaunch()"
+                        />
+                        <button type="button" class="relaunch-confirm-btn" (click)="confirmRelaunch()" [disabled]="!relaunchQuery.trim()">
+                          Lancer ({{ endpoint === 'positions10' ? '15' : '10' }} crédits)
+                        </button>
+                        <button type="button" class="relaunch-cancel-btn" (click)="cancelRelaunch()">
+                          Annuler
+                        </button>
+                      </div>
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          }
         </div>
       }
     </div>
@@ -245,6 +389,11 @@ interface GroupedP4 {
       max-width: 980px;
       margin: 0 auto;
       animation: fadeIn 0.25s ease;
+    }
+
+    .search-container.embedded {
+      padding: 0;
+      max-width: none;
     }
 
     @keyframes fadeIn {
@@ -424,6 +573,17 @@ interface GroupedP4 {
       font-size: 0.88rem;
       text-decoration: underline;
     }
+    .error-free-btn {
+      padding: 5px 11px;
+      border-radius: 7px;
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(16, 185, 129, 0.38);
+      color: #34D399;
+      font-weight: 700;
+      font-size: 0.82rem;
+      text-decoration: none;
+    }
+    .error-free-btn:hover { background: rgba(16, 185, 129, 0.25); }
 
     .results h3 {
       margin: 0 0 14px;
@@ -581,6 +741,263 @@ interface GroupedP4 {
       border-left: 2px solid rgba(245, 158, 11, 0.45);
     }
 
+    .neighbor-compare-section {
+      margin-top: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .neighbor-compare-bar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 12px 14px;
+      background: #0D1421;
+      border: 1px solid rgba(59, 130, 246, 0.25);
+      border-radius: 12px;
+    }
+
+    .neighbor-compare-bar.guest {
+      border-color: rgba(148, 163, 184, 0.2);
+    }
+
+    .neighbor-compare-btn {
+      padding: 9px 16px;
+      border-radius: 9px;
+      border: 1px solid rgba(59, 130, 246, 0.45);
+      background: rgba(59, 130, 246, 0.16);
+      color: #93C5FD;
+      font-weight: 700;
+      font-size: 0.88rem;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    .neighbor-compare-btn:hover:not(:disabled) {
+      background: rgba(59, 130, 246, 0.28);
+      color: #DBEAFE;
+    }
+
+    .neighbor-compare-btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .neighbor-compare-hint,
+    .neighbor-compare-guest-msg {
+      color: #94A3B8;
+      font-size: 0.82rem;
+    }
+
+    .neighbor-guest-link {
+      color: #FCD34D;
+      font-weight: 700;
+      text-decoration: none;
+    }
+
+    .neighbor-error {
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: rgba(239, 68, 68, 0.1);
+      border: 1px solid rgba(239, 68, 68, 0.3);
+      color: #FCA5A5;
+      font-size: 0.86rem;
+    }
+
+    .neighbor-panel {
+      padding: 16px;
+      border-radius: 14px;
+      background: #0D1421;
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .neighbor-panel.needs-review {
+      border-color: rgba(245, 158, 11, 0.45);
+    }
+
+    .neighbor-panel-header {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .neighbor-status-badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 700;
+    }
+
+    .neighbor-status-badge.confirmed {
+      background: rgba(16, 185, 129, 0.16);
+      color: #34D399;
+      border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+
+    .neighbor-status-badge.review {
+      background: rgba(245, 158, 11, 0.16);
+      color: #FCD34D;
+      border: 1px solid rgba(245, 158, 11, 0.4);
+    }
+
+    .neighbor-strongest {
+      color: #CBD5E1;
+      font-size: 0.85rem;
+    }
+
+    .neighbor-strongest strong {
+      font-family: var(--font-mono, 'JetBrains Mono', monospace);
+      color: #60A5FA;
+    }
+
+    .neighbor-synthese {
+      margin: 0;
+      color: #E2E8F0;
+      font-size: 0.89rem;
+      line-height: 1.45;
+    }
+
+    .neighbor-empty {
+      margin: 0;
+      color: #94A3B8;
+      font-size: 0.86rem;
+    }
+
+    .neighbor-table-wrap {
+      overflow-x: auto;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.07);
+    }
+
+    .neighbor-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    .neighbor-table tr.alt-highlight td {
+      background: rgba(245, 158, 11, 0.05);
+    }
+
+    .verdict-cell { white-space: nowrap; }
+
+    .verdict-badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 0.74rem;
+      font-weight: 700;
+    }
+
+    .verdict-plus {
+      background: rgba(239, 68, 68, 0.18);
+      color: #FCA5A5;
+    }
+
+    .verdict-equal {
+      background: rgba(245, 158, 11, 0.18);
+      color: #FCD34D;
+    }
+
+    .verdict-rejected {
+      background: rgba(148, 163, 184, 0.16);
+      color: #CBD5E1;
+    }
+
+    .source-cell { font-size: 0.79rem; color: #94A3B8; min-width: 120px; }
+    .question-cell { font-size: 0.82rem; color: #FDE68A; min-width: 180px; }
+
+    .actions-cell {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 150px;
+    }
+
+    .alt-action-btn {
+      padding: 5px 9px;
+      border-radius: 7px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: center;
+      border: 1px solid transparent;
+    }
+
+    .alt-action-btn.decode {
+      background: rgba(16, 185, 129, 0.14);
+      border-color: rgba(16, 185, 129, 0.35);
+      color: #34D399;
+    }
+
+    .alt-action-btn.decode:hover { background: rgba(16, 185, 129, 0.25); }
+
+    .alt-action-btn.relaunch {
+      background: rgba(245, 158, 11, 0.14);
+      border-color: rgba(245, 158, 11, 0.35);
+      color: #FCD34D;
+    }
+
+    .alt-action-btn.relaunch:hover { background: rgba(245, 158, 11, 0.25); }
+
+    .relaunch-box {
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: #111827;
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .relaunch-box-title { color: #F8FAFC; font-size: 0.85rem; font-weight: 600; }
+    .relaunch-box-question { color: #FDE68A; font-size: 0.82rem; font-style: italic; }
+
+    .relaunch-box-form {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .relaunch-input {
+      flex: 1;
+      min-width: 240px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      background: #0D1421;
+      color: #F8FAFC;
+      font-size: 0.9rem;
+    }
+
+    .relaunch-confirm-btn {
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: none;
+      background: #F59E0B;
+      color: #070B14;
+      font-weight: 700;
+      font-size: 0.84rem;
+      cursor: pointer;
+    }
+
+    .relaunch-confirm-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .relaunch-cancel-btn {
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      background: transparent;
+      color: #CBD5E1;
+      font-size: 0.84rem;
+      cursor: pointer;
+    }
+
     @media (max-width: 720px) {
       .search-form { flex-direction: column; }
       .search-button { border-radius: 0 0 12px 12px; }
@@ -588,13 +1005,29 @@ interface GroupedP4 {
   `]
 })
 export class SearchComponent implements OnInit, OnDestroy {
+  /** Zone imposée (mode comparateur) : P10 DZ ou NC8 UE, indépendamment de la zone partagée. */
+  @Input() fixedZone?: TariffZone;
+  /** Mode intégré (comparateur) : masque formulaire, exemples et bandeau invité. */
+  @Input() embedded = false;
+  /** Codes HS6 présents dans les résultats (pour le badge de concordance du comparateur). */
+  @Output() hs6CodesChange = new EventEmitter<string[]>();
+  /** Fin d'une recherche (succès ou erreur). */
+  @Output() searchFinished = new EventEmitter<void>();
+
   searchTerm: string = '';
   groupedResults: GroupedP4[] | null = null;
   isLoading: boolean = false;
   error: string | null = null;
+  errorStatus: number | null = null;
   endpoint: 'positions6' | 'positions10' = 'positions6';
   zone: TariffZone = 'DZ';
   loadingStageIndex: number = 0;
+
+  comparisonResult: NeighborComparisonResponse | null = null;
+  isComparingNeighbors: boolean = false;
+  comparisonError: string | null = null;
+  pendingRelaunchAlt: NeighborAlternative | null = null;
+  relaunchQuery: string = '';
 
   private readonly loadingStages = [
     '1/3 Analyse des sections et chapitres...',
@@ -629,6 +1062,7 @@ export class SearchComponent implements OnInit, OnDestroy {
 
   private searchService = inject(SearchService);
   private oauthService = inject(OAuthService);
+  private authService = inject(AuthService);
   private route = inject(ActivatedRoute);
   private router = inject(Router);
   private state = inject(SearchStateService);
@@ -640,7 +1074,22 @@ export class SearchComponent implements OnInit, OnDestroy {
     return this.oauthService.hasValidAccessToken();
   }
 
+  get isOrganizationAccount(): boolean {
+    return this.authService.hasRole('ORGANIZATION');
+  }
+
+  get isBetaMode(): boolean {
+    return environment.betaMode === true;
+  }
+
   ngOnInit(): void {
+    if (this.fixedZone) {
+      this.endpoint = 'positions10';
+      this.zone = this.fixedZone;
+      this.loadStateForZone();
+      return;
+    }
+
     const mode = this.route.snapshot.data['mode'];
     this.endpoint = mode === 'position10' ? 'positions10' : 'positions6';
 
@@ -675,6 +1124,26 @@ export class SearchComponent implements OnInit, OnDestroy {
     this.search();
   }
 
+  /** Lance une recherche pilotée par un composant parent (comparateur). */
+  runSearch(term: string): void {
+    this.searchTerm = term;
+    this.search();
+  }
+
+  private setGroupedResults(groups: GroupedP4[] | null): void {
+    this.groupedResults = groups;
+    const hs6 = new Set<string>();
+    for (const g4 of groups || []) {
+      for (const p6 of g4.codes6) {
+        const digits = p6.code.replace(/[^0-9]/g, '');
+        if (digits.length >= 6) {
+          hs6.add(digits.substring(0, 6));
+        }
+      }
+    }
+    this.hs6CodesChange.emit(Array.from(hs6));
+  }
+
   private startLoadingStages(): void {
     this.stopLoadingStages();
     this.loadingStageIndex = 0;
@@ -701,15 +1170,20 @@ export class SearchComponent implements OnInit, OnDestroy {
 
     this.isLoading = true;
     this.error = null;
+    this.errorStatus = null;
     this.groupedResults = null;
+    this.comparisonResult = null;
+    this.comparisonError = null;
+    this.pendingRelaunchAlt = null;
+    this.saveComparisonState(null);
     this.startLoadingStages();
 
     this.searchService.searchCodes(trimmed, this.endpoint, this.zone).subscribe({
       next: (results: any[]) => {
         if (!results || results.length === 0) {
-          this.groupedResults = [];
+          this.setGroupedResults([]);
           this.stopLoadingStages();
-          this.isLoading = false;
+          this.isLoading = false; this.searchFinished.emit();
           this.saveState([]);
           return;
         }
@@ -722,9 +1196,28 @@ export class SearchComponent implements OnInit, OnDestroy {
         if (validResults.length === 0) {
           this.error = 'L\'IA n\'a retourné aucun code valide. Veuillez reformuler votre recherche.';
           this.stopLoadingStages();
-          this.isLoading = false;
+          this.isLoading = false; this.searchFinished.emit();
           return;
         }
+
+        const decodeCache = new Map<string, Observable<DecodeResult | null>>();
+        const getDecoded = (code: string, useP10: boolean): Observable<DecodeResult | null> => {
+          const cacheKey = `${useP10 ? 'p10' : 'p6'}:${this.zone}:${code}`;
+          const cached = decodeCache.get(cacheKey);
+          if (cached) {
+            return cached;
+          }
+          const req$ = (useP10
+            ? defer(() => this.searchService.decodeP10Code(code, this.zone, true))
+            : defer(() => this.searchService.decodeCode(code, this.zone, true))
+          ).pipe(
+            retry(1),
+            catchError(() => of(null)),
+            shareReplay(1)
+          );
+          decodeCache.set(cacheKey, req$);
+          return req$;
+        };
 
         const decodeObservables = validResults.map((r: any) => {
           const rawDigits = (r.code || '').replace(/[^0-9]/g, '');
@@ -735,9 +1228,7 @@ export class SearchComponent implements OnInit, OnDestroy {
           const justification: string | null = r.justification ?? null;
 
           if (this.endpoint === 'positions10' && aiCode.length === 4) {
-            return defer(() => this.searchService.decodeP10Code(aiCode, this.zone, true)).pipe(
-              retry(1),
-              catchError(() => of(null)),
+            return getDecoded(aiCode, true).pipe(
               switchMap(p4Decoded => {
                 if (!p4Decoded || !p4Decoded.position4) {
                   return of([] as SearchResultItem[]);
@@ -747,9 +1238,7 @@ export class SearchComponent implements OnInit, OnDestroy {
                   return of([{ decoded: p4Decoded, justification, aiCode } as SearchResultItem]);
                 }
                 const childCalls = hs6List.map(p6 =>
-                  defer(() => this.searchService.decodeP10Code(p6.code.replace(/[^0-9]/g, ''), this.zone, true)).pipe(
-                    retry(1),
-                    catchError(() => of(null)),
+                  getDecoded(p6.code.replace(/[^0-9]/g, ''), true).pipe(
                     map(p6Decoded => {
                       if (!p6Decoded || (!p6Decoded.position4 && (!p6Decoded.positions6 || p6Decoded.positions6.length === 0))) {
                         return null;
@@ -774,13 +1263,7 @@ export class SearchComponent implements OnInit, OnDestroy {
             ? aiCode.substring(0, 6)
             : aiCode;
 
-          const decode$ = this.endpoint === 'positions10'
-            ? defer(() => this.searchService.decodeP10Code(codeToDecode, this.zone, true))
-            : defer(() => this.searchService.decodeCode(codeToDecode, this.zone, true));
-
-          return decode$.pipe(
-            retry(1),
-            catchError(() => of(null)),
+          return getDecoded(codeToDecode, this.endpoint === 'positions10').pipe(
             map(decoded => {
               if (!decoded || (!decoded.position4 && (!decoded.positions6 || decoded.positions6.length === 0))) {
                 return [] as SearchResultItem[];
@@ -796,17 +1279,17 @@ export class SearchComponent implements OnInit, OnDestroy {
             this.stopLoadingStages();
             if (valid.length === 0) {
               this.error = 'Le décodage des codes retournés a échoué. Veuillez réessayer.';
-              this.isLoading = false;
+              this.isLoading = false; this.searchFinished.emit();
               return;
             }
-            this.groupedResults = this.buildGrouped(valid);
+            this.setGroupedResults(this.buildGrouped(valid));
             this.saveState(valid);
-            this.isLoading = false;
+            this.isLoading = false; this.searchFinished.emit();
           },
           error: () => {
             this.stopLoadingStages();
             this.error = 'Erreur lors du décodage des résultats. Veuillez réessayer.';
-            this.isLoading = false;
+            this.isLoading = false; this.searchFinished.emit();
           }
         });
       },
@@ -815,8 +1298,9 @@ export class SearchComponent implements OnInit, OnDestroy {
         if ((err.status === 401 || err.status === 403) && this.oauthService.hasValidAccessToken()) {
           this.oauthService.logOut();
         }
+        this.errorStatus = typeof err?.status === 'number' ? err.status : null;
         this.error = err.message || 'Une erreur est survenue lors de la recherche.';
-        this.isLoading = false;
+        this.isLoading = false; this.searchFinished.emit();
       }
     });
   }
@@ -837,7 +1321,103 @@ export class SearchComponent implements OnInit, OnDestroy {
     this.state.compareMode = true;
     this.state.compareHs6Input = event.hs6;
     this.state.compareResult = null;
-    this.router.navigate(['/recherche/decode-p10']);
+    this.router.navigate(['/recherche/decodage/comparateur/code']);
+  }
+
+  compareWithNeighbors(): void {
+    if (!this.isAuthenticated || !this.groupedResults || this.groupedResults.length === 0 || this.isComparingNeighbors) {
+      return;
+    }
+    const codes = new Set<string>();
+    for (const g4 of this.groupedResults) {
+      if (g4.codes6 && g4.codes6.length > 0) {
+        for (const p6 of g4.codes6) {
+          const digits = p6.code.replace(/[^0-9]/g, '');
+          if (digits.length >= 6) {
+            codes.add(digits.substring(0, 6));
+          }
+        }
+      } else {
+        const d4 = g4.code.replace(/[^0-9]/g, '');
+        if (d4.length >= 4) {
+          codes.add(d4.substring(0, 4));
+        }
+      }
+    }
+    const retainedList = Array.from(codes);
+    if (retainedList.length === 0) {
+      return;
+    }
+
+    this.isComparingNeighbors = true;
+    this.comparisonError = null;
+    this.pendingRelaunchAlt = null;
+
+    this.searchService.compareNeighbors(this.searchTerm.trim(), this.zone, retainedList).subscribe({
+      next: res => {
+        this.comparisonResult = res;
+        this.saveComparisonState(res);
+        this.isComparingNeighbors = false;
+      },
+      error: err => {
+        this.comparisonError = err?.message || 'Erreur lors de la comparaison avec les codes voisins.';
+        this.isComparingNeighbors = false;
+      }
+    });
+  }
+
+  verdictLabel(verdict: string): string {
+    switch (verdict) {
+      case 'PLUS_PLAUSIBLE': return 'Plus plausible';
+      case 'AUSSI_PLAUSIBLE': return 'Aussi plausible';
+      default: return 'Écarté';
+    }
+  }
+
+  formatHs6Code(code: string | null | undefined): string {
+    const d = (code || '').replace(/[^0-9]/g, '');
+    return d.length === 6 ? `${d.substring(0, 4)}.${d.substring(4)}` : (code || '');
+  }
+
+  decodeAlternative(alt: NeighborAlternative): void {
+    const code = alt.code.replace(/[^0-9]/g, '');
+    if (this.endpoint === 'positions6') {
+      this.state.decodeInput = code;
+      this.state.decodeResult = null;
+      this.router.navigate(['/recherche/decodage/hs6/code']);
+      return;
+    }
+    if (this.zone === 'EU') {
+      this.state.decodeP10Input_eu = code;
+      this.state.decodeP10Result_eu = null;
+      this.router.navigate(['/recherche/decodage/ue/code']);
+    } else {
+      this.state.decodeP10Input = code;
+      this.state.decodeP10Result = null;
+      this.router.navigate(['/recherche/decodage/dz/code']);
+    }
+  }
+
+  openRelaunchWithPrecision(alt: NeighborAlternative): void {
+    this.pendingRelaunchAlt = alt;
+    const base = this.searchTerm.trim();
+    const suggestion = (alt.precisionSuggestion || '').trim();
+    this.relaunchQuery = suggestion ? `${base}, ${suggestion}` : `${base} `;
+  }
+
+  confirmRelaunch(): void {
+    const refined = this.relaunchQuery.trim();
+    if (!refined) {
+      return;
+    }
+    this.pendingRelaunchAlt = null;
+    this.searchTerm = refined;
+    this.search();
+  }
+
+  cancelRelaunch(): void {
+    this.pendingRelaunchAlt = null;
+    this.relaunchQuery = '';
   }
 
   /** Construit la structure groupée : P4 → P6 → P10, sans doublons. */
@@ -927,21 +1507,57 @@ export class SearchComponent implements OnInit, OnDestroy {
   }
 
   private loadStateForZone(): void {
+    this.comparisonError = null;
+    this.pendingRelaunchAlt = null;
+    if (this.embedded) {
+      this.searchTerm = this.state.compareSearchTerm;
+      this.comparisonResult = null;
+      const saved = this.zone === 'EU' ? this.state.searchDecoded_cmp_eu : this.state.searchDecoded_cmp_dz;
+      this.setGroupedResults(saved ? this.buildGrouped(saved) : null);
+      return;
+    }
     if (this.endpoint === 'positions10') {
       if (this.zone === 'EU') {
         this.searchTerm = this.state.searchTerm_p10_eu;
         this.groupedResults = this.state.searchDecoded_p10_eu ? this.buildGrouped(this.state.searchDecoded_p10_eu) : null;
+        this.comparisonResult = this.state.comparison_p10_eu;
       } else {
         this.searchTerm = this.state.searchTerm_p10;
         this.groupedResults = this.state.searchDecoded_p10 ? this.buildGrouped(this.state.searchDecoded_p10) : null;
+        this.comparisonResult = this.state.comparison_p10;
       }
     } else {
       this.searchTerm = this.state.searchTerm_hs;
       this.groupedResults = this.state.searchDecoded_hs ? this.buildGrouped(this.state.searchDecoded_hs) : null;
+      this.comparisonResult = this.state.comparison_hs;
+    }
+  }
+
+  private saveComparisonState(res: NeighborComparisonResponse | null): void {
+    if (this.embedded) {
+      return;
+    }
+    if (this.endpoint === 'positions10') {
+      if (this.zone === 'EU') {
+        this.state.comparison_p10_eu = res;
+      } else {
+        this.state.comparison_p10 = res;
+      }
+    } else {
+      this.state.comparison_hs = res;
     }
   }
 
   private saveState(decoded: SearchResultItem[]): void {
+    if (this.embedded) {
+      this.state.compareSearchTerm = this.searchTerm;
+      if (this.zone === 'EU') {
+        this.state.searchDecoded_cmp_eu = decoded;
+      } else {
+        this.state.searchDecoded_cmp_dz = decoded;
+      }
+      return;
+    }
     if (this.endpoint === 'positions10') {
       if (this.zone === 'EU') {
         this.state.searchTerm_p10_eu = this.searchTerm;

@@ -16,6 +16,9 @@ export interface Organization {
   marketVersion?: string | null;
   monthlyPlanStartDate?: string | null;
   monthlyPlanEndDate?: string | null;
+  billingPeriod?: 'MONTHLY' | 'ANNUAL' | null;
+  subscriptionStartDate?: string | null;
+  subscriptionEndDate?: string | null;
   pendingMonthlyPlanId?: number | null;
   pendingMonthlyPlanChangeDate?: string | null;
   lastPayPerRequestInvoiceDate?: string | null;

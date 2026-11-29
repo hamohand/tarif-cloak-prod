@@ -78,6 +78,7 @@ spring:
           connectiontimeout: ${SMTP_CONNECTION_TIMEOUT:5000}
           timeout: ${SMTP_TIMEOUT:5000}
           writetimeout: ${SMTP_WRITE_TIMEOUT:5000}
+          localhost: ${SMTP_LOCALHOST:enclume-numerique.com}
     from: ${SMTP_FROM:noreply@enclume-numerique.com}
     from-name: ${SMTP_FROM_NAME:Enclume Numérique}
 
@@ -118,6 +119,24 @@ keycloak:
 admin:
   email: ${EMAIL_ADMIN_HSCODE:}
 
+notifications:
+  activation-email: ${ACTIVATION_NOTIFICATION_EMAIL:notifications@enclume-numerique.com}
+
+bank:
+  transfer:
+    dz:
+      account-holder: ${BANK_TRANSFER_DZ_ACCOUNT_HOLDER:}
+      bank-name: ${BANK_TRANSFER_DZ_BANK_NAME:}
+      rib: ${BANK_TRANSFER_DZ_RIB:}
+      ccp: ${BANK_TRANSFER_DZ_CCP:}
+      instructions: ${BANK_TRANSFER_DZ_INSTRUCTIONS:}
+    eu:
+      account-holder: ${BANK_TRANSFER_EU_ACCOUNT_HOLDER:}
+      bank-name: ${BANK_TRANSFER_EU_BANK_NAME:}
+      iban: ${BANK_TRANSFER_EU_IBAN:}
+      bic: ${BANK_TRANSFER_EU_BIC:}
+      instructions: ${BANK_TRANSFER_EU_INSTRUCTIONS:}
+
 # ===================================================
 # CONFIGURATION LOGGING
 # ===================================================
@@ -152,6 +171,7 @@ ollama:
 credits:
   positions10: ${CREDITS_POSITIONS10:15}   # Recherche Position10 (avec IA)
   positions6:  ${CREDITS_POSITIONS6:10}    # Recherche HS-code Position6 (avec IA)
+  compare:     ${CREDITS_COMPARE:5}        # Comparaison avec les codes voisins (avec IA)
   decode-p10:  ${CREDITS_DECODE_P10:5}     # Décodage inverse P10 (sans IA)
   decode:      ${CREDITS_DECODE:2}         # Décodage inverse HS (sans IA)
   default:     ${CREDITS_DEFAULT:1}        # Autres endpoints

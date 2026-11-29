@@ -1,8 +1,18 @@
 import { Injectable } from '@angular/core';
 import { BehaviorSubject } from 'rxjs';
-import { DecodeResult, Hs6ComparisonResult } from './search.service';
+import { DecodeResult, Hs6ComparisonResult, NeighborComparisonResponse } from './search.service';
 
 export type TariffZone = 'DZ' | 'EU';
+export type TariffSearchEndpoint = 'positions6' | 'positions10';
+
+/** Catégorie de premier niveau de l'espace Recherche. */
+export type SearchCategory = 'code' | 'decodage';
+/** Référentiel (second niveau) : HS6 international, P10 DZ, NC8 UE ou comparateur DZ-UE. */
+export type SearchRef = 'hs6' | 'dz' | 'ue' | 'comparateur';
+/** Mode (troisième niveau) : recherche par produit / liste / batch, ou décodage par code / liste. */
+export type SearchMode = 'produit' | 'liste' | 'batch' | 'code';
+
+export const SEARCH_REFS: SearchRef[] = ['hs6', 'dz', 'ue', 'comparateur'];
 
 export interface SearchResultItem {
   decoded: DecodeResult;
@@ -21,14 +31,26 @@ export class SearchStateService {
   searchTerm_hs: string = '';
   searchResults_hs: any[] | null = null;
   searchDecoded_hs: SearchResultItem[] | null = null;
+  comparison_hs: NeighborComparisonResponse | null = null;
 
   // SearchComponent — positions10 / NC8 par zone
   searchTerm_p10: string = '';
   searchResults_p10: any[] | null = null;
   searchDecoded_p10: SearchResultItem[] | null = null;
+  comparison_p10: NeighborComparisonResponse | null = null;
 
   searchTerm_p10_eu: string = '';
   searchDecoded_p10_eu: SearchResultItem[] | null = null;
+  comparison_p10_eu: NeighborComparisonResponse | null = null;
+
+  // Comparateur de recherche DZ P10 + UE NC8 (même désignation, 2 résultats)
+  compareSearchTerm: string = '';
+  searchDecoded_cmp_dz: SearchResultItem[] | null = null;
+  searchDecoded_cmp_eu: SearchResultItem[] | null = null;
+
+  // Décodage par liste de codes (par référentiel)
+  decodeListInput: Partial<Record<SearchRef, string>> = {};
+  decodeListResults: Partial<Record<SearchRef, unknown[] | null>> = {};
 
   // DecodeComponent
   decodeInput: string = '';
@@ -43,6 +65,10 @@ export class SearchStateService {
 
   compareHs6Input: string = '';
   compareResult: Hs6ComparisonResult | null = null;
+
+  // Recherche par liste & Batch — type de recherche ('positions10' = P10 DZ / NC8 UE, 'positions6' = HS-06)
+  listSearchEndpoint: TariffSearchEndpoint = 'positions10';
+  batchSearchEndpoint: TariffSearchEndpoint = 'positions10';
 
   get zone(): TariffZone {
     return this.selectedZone$.value;

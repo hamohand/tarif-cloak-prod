@@ -1,7 +1,8 @@
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Observable, throwError, interval } from 'rxjs';
-import { catchError, map, switchMap, takeWhile, startWith } from 'rxjs/operators';
+import { catchError, switchMap, takeWhile, startWith } from 'rxjs/operators';
+import { TariffSearchEndpoint, TariffZone } from './search-state.service';
 
 // Modèles TypeScript pour les batches
 export interface SearchItem {
@@ -12,6 +13,8 @@ export interface SearchItem {
 
 export interface BatchSearchRequest {
   searches: SearchItem[];
+  endpoint?: TariffSearchEndpoint;
+  zone?: TariffZone;
 }
 
 export interface BatchSubmitResponse {
@@ -36,6 +39,17 @@ export interface BatchStatusResponse {
   message: string;
 }
 
+export interface ParsedHsCode {
+  code: string;
+  description?: string;
+  justification: string;
+  /** Réponse standardisée des listes (voir ListAnswerItem) */
+  niveau?: string;
+  statut?: string;
+  nbCodesNationaux?: number | null;
+  commentaire?: string;
+}
+
 export interface BatchResult {
   customId: string;
   resultType: string; // 'succeeded' | 'errored' | 'canceled' | 'expired'
@@ -44,6 +58,7 @@ export interface BatchResult {
   outputTokens?: number;
   errorType?: string;
   errorMessage?: string;
+  parsedCodes?: ParsedHsCode[];
 }
 
 export interface BatchResultsResponse {
@@ -55,6 +70,21 @@ export interface BatchResultsResponse {
   errorCount: number;
 }
 
+export interface UserBatchSummary {
+  batchId: string;
+  submittedAt: string;
+  endpoint?: TariffSearchEndpoint;
+  zone?: TariffZone;
+  searchTerms?: Record<string, string>;
+}
+
+export class BatchApiError extends Error {
+  constructor(message: string, public readonly status: number) {
+    super(message);
+    this.name = 'BatchApiError';
+  }
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -64,14 +94,29 @@ export class BatchSearchService {
   constructor(private http: HttpClient) {}
 
   /**
-   * Soumet un batch de recherches de codes HS.
+   * Soumet un batch de recherches de codes douaniers (HS-06, P10 DZ ou NC8 UE).
    * @param searches Liste des recherches à traiter
+   * @param endpoint Type de recherche ('positions6' | 'positions10')
+   * @param zone Zone tarifaire ('DZ' | 'EU')
    * @returns Observable avec l'ID du batch créé
    */
-  submitBatch(searches: SearchItem[]): Observable<BatchSubmitResponse> {
-    const request: BatchSearchRequest = { searches };
+  submitBatch(
+    searches: SearchItem[],
+    endpoint: TariffSearchEndpoint = 'positions6',
+    zone: TariffZone = 'DZ'
+  ): Observable<BatchSubmitResponse> {
+    const request: BatchSearchRequest = { searches, endpoint, zone };
 
     return this.http.post<BatchSubmitResponse>(`${this.apiUrl}/submit`, request).pipe(
+      catchError(this.handleError)
+    );
+  }
+
+  /**
+   * Récupère uniquement la liste des batches soumis par l'utilisateur connecté.
+   */
+  getMyBatches(): Observable<UserBatchSummary[]> {
+    return this.http.get<UserBatchSummary[]>(`${this.apiUrl}/my-batches`).pipe(
       catchError(this.handleError)
     );
   }
@@ -88,12 +133,20 @@ export class BatchSearchService {
   }
 
   /**
-   * Récupère les résultats d'un batch terminé.
+   * Récupère les résultats d'un batch terminé et les normalise selon le type / la zone.
    * @param batchId L'ID du batch
+   * @param endpoint Type de recherche ('positions6' | 'positions10')
+   * @param zone Zone tarifaire ('DZ' | 'EU')
    * @returns Observable avec les résultats du batch
    */
-  getBatchResults(batchId: string): Observable<BatchResultsResponse> {
-    return this.http.get<BatchResultsResponse>(`${this.apiUrl}/results/${batchId}`).pipe(
+  getBatchResults(
+    batchId: string,
+    endpoint: TariffSearchEndpoint = 'positions6',
+    zone: TariffZone = 'DZ'
+  ): Observable<BatchResultsResponse> {
+    return this.http.get<BatchResultsResponse>(`${this.apiUrl}/results/${batchId}`, {
+      params: { endpoint, zone }
+    }).pipe(
       catchError(this.handleError)
     );
   }
@@ -131,12 +184,80 @@ export class BatchSearchService {
 
   /**
    * Parse le contenu JSON d'un résultat de batch.
+   * Supporte aussi bien un tableau direct `[...]` qu'un objet `{"codes": [...]}`
+   * (avec ou sans blocs markdown).
    * @param content Le contenu JSON en string
    * @returns Les codes HS parsés ou null en cas d'erreur
    */
-  parseResultContent(content: string): any[] | null {
+  parseResultContent(content: string): ParsedHsCode[] | null {
     try {
-      return JSON.parse(content);
+      let cleaned = (content || '').trim();
+      if (!cleaned) {
+        return null;
+      }
+      if (cleaned.startsWith('```json')) {
+        cleaned = cleaned.slice(7);
+      } else if (cleaned.startsWith('```')) {
+        cleaned = cleaned.slice(3);
+      }
+      if (cleaned.endsWith('```')) {
+        cleaned = cleaned.slice(0, -3);
+      }
+      const parsed = JSON.parse(cleaned.trim());
+      let rawItems: any[] | null = null;
+
+      if (Array.isArray(parsed)) {
+        rawItems = parsed;
+      } else if (parsed && typeof parsed === 'object') {
+        if (Array.isArray(parsed.items)) {
+          rawItems = parsed.items;
+        } else if (Array.isArray(parsed.codes)) {
+          rawItems = parsed.codes;
+        } else {
+          for (const val of Object.values(parsed)) {
+            if (Array.isArray(val)) {
+              rawItems = val;
+              break;
+            }
+          }
+          if (!rawItems && 'code' in parsed) {
+            rawItems = [parsed];
+          }
+        }
+      }
+
+      if (!rawItems) {
+        return null;
+      }
+
+      return rawItems
+        .filter((item: any) => item !== null && item !== undefined)
+        .map((item: any): ParsedHsCode => {
+          if (typeof item === 'string' || typeof item === 'number') {
+            return { code: String(item).trim(), justification: '' };
+          }
+          if (typeof item === 'object') {
+            const codeVal = item.code ?? item.hsCode ?? item.hs_code ?? '';
+            const descVal = typeof item.description === 'string' ? item.description.trim() : '';
+            const rawJustif = item.justification ?? '';
+            const justifStr = Array.isArray(rawJustif)
+              ? rawJustif.map((v: unknown) => String(v ?? '')).join(' ')
+              : (typeof rawJustif === 'string' ? rawJustif : String(rawJustif ?? ''));
+            return {
+              code: typeof codeVal === 'string' ? codeVal.trim() : String(codeVal ?? ''),
+              ...(descVal ? { description: descVal } : {}),
+              justification: justifStr,
+              ...(typeof item.niveau === 'string' ? { niveau: item.niveau } : {}),
+              ...(typeof item.statut === 'string' ? { statut: item.statut } : {}),
+              ...(typeof item.nbCodesNationaux === 'number' ? { nbCodesNationaux: item.nbCodesNationaux } : {}),
+              ...(typeof item.commentaire === 'string' ? { commentaire: item.commentaire } : {})
+            };
+          }
+          return { code: String(item), justification: '' };
+        })
+        .filter((item: ParsedHsCode) =>
+          item.code.length > 0 || (item.description?.length ?? 0) > 0 || item.justification.length > 0
+        );
     } catch (e) {
       console.error('Erreur lors du parsing du contenu:', e);
       return null;
@@ -200,6 +321,6 @@ export class BatchSearchService {
       error: error
     });
 
-    return throwError(() => new Error(errorMessage));
+    return throwError(() => new BatchApiError(errorMessage, error.status));
   }
 }

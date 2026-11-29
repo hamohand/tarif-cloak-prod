@@ -4,7 +4,7 @@ Application SaaS de recherche et de décodage de codes de nomenclature douanièr
 
 ## 🚀 Démarrage rapide (commande unifiée)
 
-Depuis la racine du projet (détecte automatiquement Docker natif ou **WSL Ubuntu**, vérifie `.env` et affiche la branche Git active — `saas-dz-ue`, `saas-conference` ou `dz-localization`) :
+Depuis la racine du projet (détecte automatiquement Docker natif ou **WSL Ubuntu**, vérifie `.env` et affiche la branche Git active — `saas-dz-ue` ou `dz-localization`) :
 
 ```powershell
 .\start.bat
@@ -41,16 +41,24 @@ Depuis la racine du projet (détecte automatiquement Docker natif ou **WSL Ubunt
 
 ## Fonctionnalités
 
-- **Recherche HS-code** : saisie libre en toute langue, l'IA retourne la position tarifaire la plus pertinente avec justification (10 crédits)
-- **Recherche Position10** : descente jusqu'au niveau sous-position avec titres hiérarchiques (15 crédits)
-- **Décodage inverse HS** : à partir d'un code 2, 4 ou 6 chiffres, retourne la hiérarchie section → chapitre → position6 (2 crédits)
-- **Décodage inverse P10** : à partir d'un code 2, 4, 6 ou 10 chiffres, retourne la hiérarchie complète avec titres (5 crédits)
-- **Recherche par liste** : traitement simultané de plusieurs produits
-- **Recherche par lots** : jusqu'à 1 000 articles en traitement asynchrone (API batch OpenAI / Anthropic)
+L'espace **Recherche** (`/recherche`) est organisé en 3 niveaux : catégorie → référentiel → mode.
+
+- **Recherche de code tarifaire** (`/recherche/code/{hs6|dz|ue|comparateur}/{produit|liste|batch}`) : à partir d'une désignation libre, l'IA retourne la position tarifaire avec justification
+  - Référentiels : **HScode international** (HS6, 10 crédits), **DZ Algérie - P10** (15 crédits), **UE Europe - NC8** (15 crédits), **Comparateur DZ - UE** (P10 + NC8 côte à côte avec badge de concordance HS6, 2 recherches = 30 crédits)
+  - Modes : **par produit**, **liste en temps réel** (import de fichier, coût par ligne), **liste en batch** (jusqu'à 1 000 articles en traitement asynchrone, API batch OpenAI / Anthropic)
+  - **Comparer avec les codes voisins** (recherche par produit, comptes connectés, **5 crédits** configurables via `CREDITS_COMPARE`) : contre-vérification IA à la demande en mode hybride sur 2 temps (`POST /api/recherche/comparer`, cache Redis 24 h) — Temps 1 sur modèle rapide (proposition ≤ 3 codes SH6 concurrents vérifiés en base), Temps 2 sur modèle principal (comparaison adossée aux libellés, notes légales de chapitres/sections et RGI) avec verdict (`Écarté` / `Aussi plausible` / `Plus plausible`), raison, source, question discriminante et actions « Décoder » / « Relancer avec cette précision ». Le code retenu n'est jamais remplacé automatiquement (passage au statut `À vérifier` si un voisin est aussi ou plus plausible)
+  - **Réponses standardisées des listes** (temps réel et batch : même règle serveur, même tableau, mêmes fichiers TSV) :
+    - une ligne par article : `N°`, `Article`, `Code` (notation officielle), `Niveau`, `Statut`, `Désignation officielle`, `Codes nationaux possibles`, `Commentaire`, `Justification IA`, `Autres propositions` ;
+    - **Code national** quand le code est unique ou clairement désigné par la justification de l'IA ; sinon le plus petit niveau commun (`SH6`, ou `Position 4` si plusieurs SH6) au statut **À préciser**, avec le nombre de codes possibles (ex. tournesol → `1206.00`, 5 codes P10). Aucun code national n'est choisi arbitrairement ;
+    - **Fichier n° 1** « Télécharger les réponses » ; **fichier n° 2** « Développer les codes à préciser » : une ligne par sous-position (code, désignation, titres, taxes), produit via le décodage par liste (`POST /api/decode-p10/batch`, gratuit, sans crédit IA) ;
+    - API : paramètre `format=liste` sur `GET /api/recherche/positions6` et `/positions10` ; appliqué automatiquement aux résultats `/api/batch-search/results`
+- **Recherche de désignation - décodage** (`/recherche/decodage/{hs6|dz|ue|comparateur}/{code|liste}`) : à partir d'un code, hiérarchie section → chapitre → position → ligne tarifaire et données réglementaires ; gratuit pour les comptes connectés, aperçu limité pour les visiteurs
+  - Modes : **par code** et **par liste de codes** (collage ou import CSV, 200 codes max, export CSV — endpoint `POST /api/decode-p10/batch`, comptes connectés)
+- Les anciennes URL (`/recherche/search-position10`, `/recherche/search`, `/recherche/searchListLots`, `/recherche/batch-search`, `/recherche/decode-p10?mode=…`) redirigent vers les nouvelles
 - **Organisations et collaborateurs** : chaque organisation invite ses collaborateurs (un collaborateur appartient à une seule organisation), suivi de l'utilisation par organisation
 - **Plans tarifaires** : essai gratuit, plans mensuels avec quotas en crédits, paiement Chargily Pay (DZD)
 - **Facturation** : factures, historique, alertes de quota
-- **Authentification** OAuth2 / OpenID Connect via Keycloak (`auth.tarif.enclume-numerique.com`, realm `hscode-realm`)
+- **Authentification** OAuth2 / OpenID Connect via Keycloak (`auth.tarif.enclume-numerique.com`, realm `tci-realm`)
 
 ---
 
@@ -166,7 +174,7 @@ Le rôle `DESACTIVE` est créé automatiquement au démarrage du backend s'il ma
 ```bash
 git clone https://github.com/hamohand/tarif-cloak-prod.git tci
 cd tci
-git checkout saas-dz-ue   # ou saas-conference / dz-localization
+git checkout saas-dz-ue   # ou dz-localization
 ```
 
 ### 2. Créer le fichier `.env`
@@ -179,27 +187,15 @@ cp .env.example .env
 
 ### 3. Démarrer les services
 
-```powershell
-# Recommandé sous Windows (bascule automatiquement sur WSL Ubuntu si besoin)
-.\start.bat -Build
-# ou :
-.\start.ps1 -Build
-```
-
-Équivalent direct Linux / WSL :
-
 ```bash
 docker compose up -d --build
-# Profils optionnels : --profile keycloak | --profile mailpit | --profile proxy
 ```
-
-Branches actives du dépôt : `saas-dz-ue` (SaaS DZ+UE), `saas-conference` (démo conférence), `dz-localization` (Box locale sur site).
 
 ### 4. Accéder à l'application
 
 - Frontend : `https://votre-domaine.com`
 - Swagger backend : `https://votre-domaine.com/api/swagger-ui/index.html`
-- Keycloak admin : `https://auth.tarif.enclume-numerique.com`
+- Keycloak admin : `https://auth.votre-domaine.com`
 
 ---
 
@@ -217,6 +213,12 @@ CHARGILY_SECRET_KEY
 CHARGILY_WEBHOOK_SECRET
 SMTP_PASSWORD
 ```
+
+Activation par virement bancaire (en attente de Chargily / Stripe) :
+
+- `ACTIVATION_NOTIFICATION_EMAIL` (défaut `notifications@enclume-numerique.com`) : adresse destinataire des demandes structurées d'activation (1 mois / 1 an) avec bloc automatisable (`KEY=VALUE` + JSON + endpoints API).
+- Coordonnées bancaires optionnelles à afficher au client après soumission (`BANK_TRANSFER_DZ_ACCOUNT_HOLDER`, `BANK_TRANSFER_DZ_BANK_NAME`, `BANK_TRANSFER_DZ_RIB`, `BANK_TRANSFER_DZ_CCP`, `BANK_TRANSFER_DZ_INSTRUCTIONS` et `BANK_TRANSFER_EU_ACCOUNT_HOLDER`, `BANK_TRANSFER_EU_BANK_NAME`, `BANK_TRANSFER_EU_IBAN`, `BANK_TRANSFER_EU_BIC`, `BANK_TRANSFER_EU_INSTRUCTIONS`).
+- Validation admin en 1 clic sur `/admin/quote-requests` ou par API (`POST /api/quote-requests/{id}/activate`, `POST /api/admin/organizations/{id}/activate-plan`).
 
 ---
 
@@ -264,12 +266,8 @@ docker compose ps
 
 Le service account `backend-client` manque de rôles Keycloak :
 
-1. Keycloak Admin → realm `hscode-realm` → **Clients** → `backend-client` → **Service Account Roles**
+1. Keycloak Admin → realm `tci-realm` → **Clients** → `backend-client` → **Service Account Roles**
 2. Ajouter : `manage-users`, `view-users`, `query-users`
-
-### Log « Impossible de vérifier/créer le realm role DESACTIVE »
-
-Le service account `backend-client` n'a pas le droit de créer des rôles (`manage-realm`). Créez le realm role `DESACTIVE` manuellement : Keycloak Admin → realm `hscode-realm` → **Realm roles** → **Create role**.
 
 ### Webhook Chargily non reçu
 

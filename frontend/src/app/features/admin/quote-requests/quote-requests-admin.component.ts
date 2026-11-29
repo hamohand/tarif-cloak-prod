@@ -1,7 +1,9 @@
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { QuoteRequestService, QuoteRequestDto, UpdateQuoteRequestDto } from '../../../core/services/quote-request.service';
+import { ActivatedRoute } from '@angular/router';
+import { Subscription } from 'rxjs';
+import { QuoteRequestService, QuoteRequestDto, UpdateQuoteRequestDto, ActivatePlanRequest, BillingPeriod, AdminRequestBoxMode } from '../../../core/services/quote-request.service';
 import { NotificationService } from '../../../core/services/notification.service';
 
 @Component({
@@ -10,7 +12,14 @@ import { NotificationService } from '../../../core/services/notification.service
   imports: [CommonModule, FormsModule],
   template: `
     <div class="quote-requests-admin-container">
-      <h2>💼 Gestion des Demandes de Devis</h2>
+      <div class="page-header-row">
+        <h2>{{ pageTitle }}</h2>
+        @if (pendingCount > 0) {
+          <span class="pending-counter-pill">
+            {{ pendingCount }} {{ pendingCount === 1 ? 'demande en attente' : 'demandes en attente' }}
+          </span>
+        }
+      </div>
 
       <!-- Filtres -->
       <div class="filters-bar">
@@ -39,7 +48,7 @@ import { NotificationService } from '../../../core/services/notification.service
                 <div>
                   <h3>Demande #{{ request.id }}</h3>
                   <p class="meta-info">
-                    {{ request.organizationId ? ('Organisation #' + request.organizationId) : 'Prospect public (sans compte)' }} | 
+                    {{ request.organizationId ? ((request.organizationName ? request.organizationName + ' — ' : '') + 'Organisation #' + request.organizationId) : 'Prospect public (sans compte)' }} |
                     Créée le {{ formatDate(request.createdAt) }}
                   </p>
                 </div>
@@ -49,6 +58,32 @@ import { NotificationService } from '../../../core/services/notification.service
               </div>
 
               <div class="card-body">
+                @if (request.pricingPlanId || request.paymentReference || request.activatedAt) {
+                  <div class="structured-badges">
+                    @if (request.pricingPlanName || request.pricingPlanId) {
+                      <span class="info-pill">
+                        {{ request.pricingPlanName || ('Plan #' + request.pricingPlanId) }}
+                      </span>
+                    }
+                    @if (request.billingPeriod) {
+                      <span class="info-pill">
+                        {{ request.billingPeriod === 'ANNUAL' ? '1 an (ANNUAL)' : '1 mois (MONTHLY)' }}
+                      </span>
+                    }
+                    @if (request.amount != null) {
+                      <span class="info-pill">{{ request.amount }} {{ request.currency || '' }}</span>
+                    }
+                    @if (request.paymentReference) {
+                      <span class="info-pill ref-pill">Réf. : {{ request.paymentReference }}</span>
+                    }
+                    @if (request.activatedStartDate && request.activatedEndDate) {
+                      <span class="info-pill activated-pill">
+                        Activé du {{ formatShortDate(request.activatedStartDate) }} au {{ formatShortDate(request.activatedEndDate) }} inclus
+                      </span>
+                    }
+                  </div>
+                }
+
                 <div class="info-section">
                   <div class="info-row">
                     <strong>Contact :</strong>
@@ -67,6 +102,56 @@ import { NotificationService } from '../../../core/services/notification.service
                     </div>
                   }
                 </div>
+
+                <!-- Activation en 1 clic par virement -->
+                @if (request.organizationId && request.pricingPlanId && !request.activatedAt && activationForms[request.id]) {
+                  <div class="activation-panel">
+                    <h4>Activer ce plan par virement</h4>
+                    <div class="activation-grid">
+                      <div class="form-group">
+                        <label for="act-period-{{ request.id }}">Durée</label>
+                        <select
+                          id="act-period-{{ request.id }}"
+                          [(ngModel)]="activationForms[request.id].billingPeriod"
+                          name="act-period-{{ request.id }}"
+                          class="form-control">
+                          <option value="MONTHLY">1 mois (jour j au jour j-1)</option>
+                          <option value="ANNUAL">1 an (12 cycles mensuels)</option>
+                        </select>
+                      </div>
+                      <div class="form-group">
+                        <label for="act-start-{{ request.id }}">Date de début (jour j)</label>
+                        <input
+                          id="act-start-{{ request.id }}"
+                          type="date"
+                          [(ngModel)]="activationForms[request.id].startDate"
+                          [disabled]="!!activationForms[request.id].extendFromCurrentEndDate"
+                          name="act-start-{{ request.id }}"
+                          class="form-control">
+                      </div>
+                    </div>
+                    @if (hasFutureEndDate(request)) {
+                      <label class="extend-checkbox">
+                        <input
+                          type="checkbox"
+                          [(ngModel)]="activationForms[request.id].extendFromCurrentEndDate"
+                          name="act-extend-{{ request.id }}">
+                        <span>
+                          Démarrer au lendemain du plan actuel (fin actuelle : {{ formatShortDate(request.organizationCurrentEndDate!) }})
+                        </span>
+                      </label>
+                    }
+                    <div class="form-actions">
+                      <button
+                        type="button"
+                        class="btn btn-activate"
+                        (click)="activateRequest(request)"
+                        [disabled]="isActivating[request.id]">
+                        {{ isActivating[request.id] ? 'Activation...' : 'Activer ce plan' }}
+                      </button>
+                    </div>
+                  </div>
+                }
 
                 <!-- Formulaire de mise à jour -->
                 <div class="update-section">
@@ -123,22 +208,7 @@ import { NotificationService } from '../../../core/services/notification.service
   `,
   styles: [`
     :host {
-      --neu-bg: var(--neu-bg, #E0E5EC);
-      --neu-extruded: var(--neu-extruded, 9px 9px 16px rgba(163,177,198,0.6), -9px -9px 16px rgba(255,255,255,0.5));
-      --neu-extruded-sm: var(--neu-extruded-sm, 4px 4px 8px rgba(163,177,198,0.6), -4px -4px 8px rgba(255,255,255,0.5));
-      --neu-extruded-hover: var(--neu-extruded-hover, 12px 12px 20px rgba(163,177,198,0.6), -12px -12px 20px rgba(255,255,255,0.5));
-      --neu-inset: var(--neu-inset, inset 4px 4px 8px rgba(163,177,198,0.6), inset -4px -4px 8px rgba(255,255,255,0.5));
-      --neu-inset-deep: var(--neu-inset-deep, inset 6px 6px 12px rgba(163,177,198,0.6), inset -6px -6px 12px rgba(255,255,255,0.5));
-      --neu-radius-container: var(--neu-radius-container, 32px);
-      --neu-radius-inner: var(--neu-radius-inner, 12px);
-      --neu-accent: var(--neu-accent, #6C63FF);
-      --neu-accent-secondary: var(--neu-accent-secondary, #38B2AC);
-      --neu-accent-danger: var(--neu-accent-danger, #E53E3E);
-      --neu-accent-warning: var(--neu-accent-warning, #ED8936);
-      --neu-text-primary: var(--neu-text-primary, #3D4852);
-      --neu-text-muted: var(--neu-text-muted, #6B7280);
-      --neu-text-heading: var(--neu-text-heading, #2D3748);
-      --font-display: var(--font-display, 'Inter', sans-serif);
+      display: block;
     }
 
     .quote-requests-admin-container {
@@ -151,8 +221,28 @@ import { NotificationService } from '../../../core/services/notification.service
 
     h2 {
       color: var(--neu-text-heading);
-      margin-bottom: 2rem;
+      margin: 0;
       font-family: var(--font-display);
+    }
+
+    .page-header-row {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      flex-wrap: wrap;
+      margin-bottom: 2rem;
+    }
+
+    .pending-counter-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.35rem 0.9rem;
+      border-radius: 999px;
+      background: var(--neu-accent-danger);
+      color: #ffffff;
+      font-size: 0.85rem;
+      font-weight: 700;
+      box-shadow: var(--neu-extruded-sm);
     }
 
     .filters-bar {
@@ -336,6 +426,75 @@ import { NotificationService } from '../../../core/services/notification.service
       gap: 1.5rem;
     }
 
+    .structured-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+
+    .info-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.35rem 0.8rem;
+      border-radius: 999px;
+      background: var(--neu-bg);
+      box-shadow: var(--neu-inset);
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--neu-text-heading);
+    }
+
+    .ref-pill {
+      color: var(--neu-accent);
+    }
+
+    .activated-pill {
+      color: #0F766E;
+      background: rgba(56, 178, 172, 0.15);
+    }
+
+    .activation-panel {
+      padding: 1.25rem 1.5rem;
+      background: rgba(56, 178, 172, 0.09);
+      border: 1px solid rgba(56, 178, 172, 0.4);
+      border-radius: var(--neu-radius-inner);
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+
+    .activation-panel h4 {
+      margin: 0;
+      color: #0F766E;
+      font-family: var(--font-display);
+    }
+
+    .activation-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 1rem;
+    }
+
+    .extend-checkbox {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      font-size: 0.92rem;
+      color: var(--neu-text-heading);
+      cursor: pointer;
+    }
+
+    .btn-activate {
+      background: #0F766E;
+      color: #ffffff;
+      box-shadow: var(--neu-extruded-sm);
+    }
+
+    .btn-activate:hover:not(:disabled) {
+      background: #0D9488;
+      box-shadow: var(--neu-extruded);
+    }
+
     .info-section {
       display: flex;
       flex-direction: column;
@@ -485,36 +644,73 @@ import { NotificationService } from '../../../core/services/notification.service
     }
   `]
 })
-export class QuoteRequestsAdminComponent implements OnInit {
+export class QuoteRequestsAdminComponent implements OnInit, OnDestroy {
   private quoteRequestService = inject(QuoteRequestService);
   private notificationService = inject(NotificationService);
+  private route = inject(ActivatedRoute);
 
+  mode: AdminRequestBoxMode = 'QUOTE';
+  pendingCount = 0;
+  private routeSub?: Subscription;
   quoteRequests: QuoteRequestDto[] = [];
   loading = true;
   error = '';
   selectedStatus = '';
   requestUpdates: { [key: number]: UpdateQuoteRequestDto } = {};
   isUpdating: { [key: number]: boolean } = {};
+  activationForms: { [key: number]: ActivatePlanRequest } = {};
+  isActivating: { [key: number]: boolean } = {};
+
+  get pageTitle(): string {
+    return this.mode === 'ACTIVATION'
+      ? '⚡ Demandes d\'activations par virement'
+      : '💼 Demandes de devis';
+  }
 
   ngOnInit() {
-    this.loadQuoteRequests();
+    this.routeSub = this.route.data.subscribe(data => {
+      this.mode = (data['mode'] as AdminRequestBoxMode) || 'QUOTE';
+      this.selectedStatus = '';
+      this.loadQuoteRequests();
+    });
+  }
+
+  ngOnDestroy() {
+    this.routeSub?.unsubscribe();
   }
 
   loadQuoteRequests() {
     this.loading = true;
     this.error = '';
-    
-    const request = this.selectedStatus 
-      ? this.quoteRequestService.getQuoteRequestsByStatus(this.selectedStatus)
-      : this.quoteRequestService.getAllQuoteRequests();
+
+    this.quoteRequestService.getPendingCounts().subscribe({
+      next: counts => {
+        this.pendingCount = this.mode === 'ACTIVATION'
+          ? (counts.activationRequestsPending ?? 0)
+          : (counts.quoteRequestsPending ?? 0);
+      },
+      error: () => {}
+    });
+
+    const request = this.selectedStatus
+      ? this.quoteRequestService.getQuoteRequestsByStatus(this.selectedStatus, this.mode)
+      : this.quoteRequestService.getAllQuoteRequests(this.mode);
 
     request.subscribe({
       next: (requests) => {
         this.quoteRequests = requests;
-        // Initialiser les mises à jour pour chaque demande
+        const todayIso = new Date().toISOString().slice(0, 10);
         requests.forEach(req => {
           if (!this.requestUpdates[req.id]) {
             this.requestUpdates[req.id] = { status: undefined, adminNotes: '' };
+          }
+          if (!this.activationForms[req.id]) {
+            this.activationForms[req.id] = {
+              pricingPlanId: req.pricingPlanId,
+              billingPeriod: (req.billingPeriod || 'MONTHLY') as BillingPeriod,
+              startDate: todayIso,
+              extendFromCurrentEndDate: false
+            };
           }
         });
         this.loading = false;
@@ -555,6 +751,8 @@ export class QuoteRequestsAdminComponent implements OnInit {
         // Réinitialiser les champs de mise à jour
         this.requestUpdates[id] = { status: undefined, adminNotes: '' };
         this.isUpdating[id] = false;
+        this.quoteRequestService.notifyCountsChanged();
+        this.loadPendingCountOnly();
         this.notificationService.success('Demande mise à jour avec succès');
       },
       error: (err) => {
@@ -563,6 +761,69 @@ export class QuoteRequestsAdminComponent implements OnInit {
         console.error('Erreur:', err);
       }
     });
+  }
+
+  private loadPendingCountOnly() {
+    this.quoteRequestService.getPendingCounts().subscribe({
+      next: counts => {
+        this.pendingCount = this.mode === 'ACTIVATION'
+          ? (counts.activationRequestsPending ?? 0)
+          : (counts.quoteRequestsPending ?? 0);
+      },
+      error: () => {}
+    });
+  }
+
+  hasFutureEndDate(request: QuoteRequestDto): boolean {
+    if (!request.organizationCurrentEndDate) return false;
+    const todayIso = new Date().toISOString().slice(0, 10);
+    return request.organizationCurrentEndDate >= todayIso;
+  }
+
+  activateRequest(request: QuoteRequestDto) {
+    const form = this.activationForms[request.id];
+    if (!form) return;
+
+    this.isActivating[request.id] = true;
+    const payload: ActivatePlanRequest = {
+      pricingPlanId: form.pricingPlanId ?? request.pricingPlanId,
+      billingPeriod: form.billingPeriod ?? request.billingPeriod ?? 'MONTHLY',
+      extendFromCurrentEndDate: !!form.extendFromCurrentEndDate,
+      startDate: form.extendFromCurrentEndDate ? undefined : (form.startDate || undefined),
+      adminNotes: this.requestUpdates[request.id]?.adminNotes?.trim() || undefined
+    };
+
+    this.quoteRequestService.activateQuoteRequest(request.id, payload).subscribe({
+      next: (updated) => {
+        const index = this.quoteRequests.findIndex(r => r.id === request.id);
+        if (index !== -1) {
+          this.quoteRequests[index] = updated;
+        }
+        this.isActivating[request.id] = false;
+        this.quoteRequestService.notifyCountsChanged();
+        this.loadPendingCountOnly();
+        const startStr = updated.activatedStartDate ? this.formatShortDate(updated.activatedStartDate) : '';
+        const endStr = updated.activatedEndDate ? this.formatShortDate(updated.activatedEndDate) : '';
+        this.notificationService.success(
+          `Plan activé avec succès (${startStr} → ${endStr}). Un email de confirmation a été envoyé au client.`
+        );
+      },
+      error: (err) => {
+        this.isActivating[request.id] = false;
+        this.notificationService.error(
+          'Erreur lors de l\'activation : ' + (err.error?.message || err.message || 'Erreur inconnue')
+        );
+      }
+    });
+  }
+
+  formatShortDate(dateString: string): string {
+    const date = new Date(dateString);
+    return new Intl.DateTimeFormat('fr-FR', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(date);
   }
 
   formatDate(dateString: string): string {

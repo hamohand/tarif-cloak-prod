@@ -1,7 +1,9 @@
 package com.muhend.backend.payment.controller;
 
 import com.muhend.backend.organization.dto.OrganizationDto;
+import com.muhend.backend.organization.model.BillingPeriod;
 import com.muhend.backend.organization.service.OrganizationService;
+import com.muhend.backend.payment.config.BankTransferConfig;
 import com.muhend.backend.payment.config.ChargilyConfig;
 import com.muhend.backend.payment.config.StripeConfig;
 import com.muhend.backend.payment.dto.CheckoutSessionResponse;
@@ -50,6 +52,7 @@ public class PaymentController {
     private final PricingPlanService pricingPlanService;
     private final StripeConfig stripeConfig;
     private final ChargilyConfig chargilyConfig;
+    private final BankTransferConfig bankTransferConfig;
     
     @Value("${payment.provider:stripe}")
     private String paymentProvider = "stripe";
@@ -62,7 +65,8 @@ public class PaymentController {
             OrganizationService organizationService,
             PricingPlanService pricingPlanService,
             StripeConfig stripeConfig,
-            ChargilyConfig chargilyConfig) {
+            ChargilyConfig chargilyConfig,
+            BankTransferConfig bankTransferConfig) {
         this.stripeService = stripeService;
         this.chargilyService = chargilyService;
         this.paymentService = paymentService;
@@ -70,6 +74,19 @@ public class PaymentController {
         this.pricingPlanService = pricingPlanService;
         this.stripeConfig = stripeConfig;
         this.chargilyConfig = chargilyConfig;
+        this.bankTransferConfig = bankTransferConfig;
+    }
+
+    public PaymentController(
+            StripeService stripeService,
+            ChargilyService chargilyService,
+            PaymentService paymentService,
+            OrganizationService organizationService,
+            PricingPlanService pricingPlanService,
+            StripeConfig stripeConfig,
+            ChargilyConfig chargilyConfig) {
+        this(stripeService, chargilyService, paymentService, organizationService,
+                pricingPlanService, stripeConfig, chargilyConfig, new BankTransferConfig());
     }
 
     @GetMapping("/providers-status")
@@ -82,6 +99,17 @@ public class PaymentController {
                 "chargilyConfigured", chargilyConfig.isConfigured(),
                 "stripeConfigured", stripeConfig.isConfigured()
         ));
+    }
+
+    @GetMapping("/wire-transfer-info")
+    @Operation(
+            summary = "Coordonnées bancaires virement (optionnel)",
+            description = "Retourne les coordonnées bancaires DZ / UE si configurées via .env (sinon configured=false)."
+    )
+    public ResponseEntity<Map<String, Object>> getWireTransferInfo() {
+        return ResponseEntity.ok(bankTransferConfig != null
+                ? bankTransferConfig.toPublicMap()
+                : new BankTransferConfig().toPublicMap());
     }
 
     private boolean isProviderConfigured(String provider) {
@@ -158,12 +186,16 @@ public class PaymentController {
             log.info("Routage checkout: organizationId={}, planId={}, provider={}", organizationId, request.getPricingPlanId(), resolvedProvider);
 
             if (!isProviderConfigured(resolvedProvider)) {
+                BillingPeriod period = request.getBillingPeriod() != null
+                        ? request.getBillingPeriod()
+                        : BillingPeriod.MONTHLY;
                 String msg = "stripe".equals(resolvedProvider)
-                        ? "Règlement par virement bancaire sur facture (€) — envoyez la demande pré-remplie pour activer votre forfait."
+                        ? "Règlement par virement bancaire (€) — envoyez la demande pré-remplie pour activer votre forfait."
                         : "Règlement par virement bancaire (DA) — envoyez la demande pré-remplie pour activer votre forfait.";
                 return ResponseEntity.ok(new CheckoutSessionResponse(
-                        "manual_invoice_plan_" + request.getPricingPlanId(),
-                        "/organization/quote-requests?mode=invoice&planId=" + request.getPricingPlanId(),
+                        "manual_transfer_plan_" + request.getPricingPlanId(),
+                        "/organization/quote-requests?mode=virement&planId=" + request.getPricingPlanId()
+                                + "&period=" + period.name(),
                         null,
                         true,
                         msg
