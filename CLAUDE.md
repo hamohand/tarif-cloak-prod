@@ -27,15 +27,14 @@ tci/
 └── .env                # Secrets locaux/VPS (ignoré par Git)
 ```
 
-## Les 3 branches actives du projet
+## Les 2 branches actives du projet
 
-L'ancienne distinction `prod` / `staging` est abandonnée (son historique reste figé dans `main` et les tags `archive/*`). Le dépôt ne s'articule plus qu'autour de **3 branches**, chacune pilotée par un unique `docker-compose.yml` et un unique `.env` :
+L'ancienne distinction `prod` / `staging` (et l'ancienne branche `saas-conference`) sont archivées dans les tags `archive/*`. Le dépôt s'articule désormais autour de **2 branches**, chacune pilotée par un unique `docker-compose.yml` et un unique `.env` :
 
 | Branche | Rôle | Particularités |
 | --- | --- | --- |
-| **`saas-dz-ue`** | **SaaS Cloud standard (`DZ` + `UE`)** | Nomenclatures DZ (P10 enrichi DGD) + UE 2026 (NC8), comparateur `DZ ↔ UE`, double marché `DA` (Chargily) / `EUR` (Stripe) + repli facture, devis publics, quotas visiteurs Internet stricts. |
-| **`saas-conference`** | **SaaS Conférence / Démo publique** | Identique à `saas-dz-ue`, avec quotas visiteurs et limites de débit relevés par défaut pour supporter le Wi-Fi NAT partagé d'une salle de conférence et URL Chargily de test par défaut. |
-| **`dz-localization`** | **Box Locale Algérie (100 % sur site)** | Dérivée de `saas-dz-ue` (`V41` licence `Ed25519` hors-ligne `TCI1...`), moteur IA local **Ollama**, Keycloak local sans SMTP externe, polices WOFF2 hors-ligne, HTTPS LAN DNS-01. |
+| **`saas-dz-ue`** | **SaaS Cloud (`DZ` + `UE`)** | Nomenclatures DZ (P10 enrichi DGD) + UE 2026 (NC8), comparateur `DZ ↔ UE`, double marché `DA` (Chargily) / `EUR` (Stripe) + activation par virement, devis publics, Keycloak dédié (`tci-realm`), quotas visiteurs Internet stricts. |
+| **`dz-localization`** | **Édition Locale / Box sur site** | Déploiement autonome sur site (licence `Ed25519` hors-ligne, auth locale JWT HS256, packs de crédits prépayés, moteur IA local **Ollama** / hybride, sans Keycloak/SMTP externe). |
 
 ## Commandes clés
 
@@ -55,8 +54,8 @@ docker compose config -q
 docker compose logs -f backend
 docker compose logs -f search-service
 
-# Changer d'édition SaaS (ex. passer en mode conférence puis revenir au SaaS standard)
-git checkout saas-conference && docker compose up -d --build
+# Basculer entre les 2 éditions actives (SaaS Cloud vs Édition Locale)
+git checkout dz-localization && docker compose up -d --build
 git checkout saas-dz-ue && docker compose up -d --build
 
 # Sauvegarde PostgreSQL
