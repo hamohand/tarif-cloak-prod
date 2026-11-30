@@ -38,9 +38,21 @@ import { QuoteRequestFormComponent } from '../pricing/quote-request-form.compone
             <div class="renew-section">
               <h2>Renouveler votre plan actuel ({{ currentPlan.name }})</h2>
               @if (canPayOnline(currentPlan)) {
-                <button class="btn btn-renew" (click)="subscribe(currentPlan, 'MONTHLY')" [disabled]="checkoutLoading">
-                  {{ checkoutLoading ? 'Redirection...' : 'Renouveler ' + currentPlan.name }}
-                </button>
+                <div class="renew-actions-row">
+                  <button class="btn btn-renew" (click)="subscribe(currentPlan, 'MONTHLY')" [disabled]="checkoutLoading">
+                    {{ checkoutLoading ? 'Redirection...' : 'Payer 1 mois (' + getOnlineMethodLabel(currentPlan) + ')' }}
+                  </button>
+                  @if (currentPlan.pricePerYear != null && currentPlan.pricePerYear > 0) {
+                    <button class="btn btn-renew-annual" (click)="subscribe(currentPlan, 'ANNUAL')" [disabled]="checkoutLoading">
+                      {{ checkoutLoading ? 'Redirection...' : 'Payer 1 an (' + getOnlineMethodLabel(currentPlan) + ')' }}
+                    </button>
+                  }
+                </div>
+                <div class="wire-secondary-row">
+                  <button type="button" class="btn-wire-link" (click)="openWireTransferModal(currentPlan, 'MONTHLY')" [disabled]="checkoutLoading">
+                    Ou activer par virement bancaire (1 mois / 1 an)
+                  </button>
+                </div>
               } @else {
                 <div class="renew-actions-row">
                   <button class="btn btn-renew" (click)="subscribe(currentPlan, 'MONTHLY')" [disabled]="checkoutLoading">
@@ -87,9 +99,19 @@ import { QuoteRequestFormComponent } from '../pricing/quote-request-form.compone
                   </ul>
                 }
                 @if (canPayOnline(plan)) {
-                  <button class="btn btn-subscribe" (click)="subscribe(plan, 'MONTHLY')" [disabled]="checkoutLoading">
-                    {{ checkoutLoading ? 'Traitement...' : 'Souscrire en ligne' }}
-                  </button>
+                  <div class="card-actions">
+                    <button class="btn btn-subscribe" (click)="subscribe(plan, 'MONTHLY')" [disabled]="checkoutLoading">
+                      {{ checkoutLoading ? 'Traitement...' : 'Payer 1 mois (' + getOnlineMethodLabel(plan) + ')' }}
+                    </button>
+                    @if (plan.pricePerYear != null && plan.pricePerYear > 0) {
+                      <button class="btn btn-subscribe-annual" (click)="subscribe(plan, 'ANNUAL')" [disabled]="checkoutLoading">
+                        {{ checkoutLoading ? 'Traitement...' : 'Payer 1 an (' + getOnlineMethodLabel(plan) + ')' }}
+                      </button>
+                    }
+                    <button type="button" class="btn-wire-link" (click)="openWireTransferModal(plan, 'MONTHLY')" [disabled]="checkoutLoading">
+                      Ou régler par virement bancaire
+                    </button>
+                  </div>
                 } @else {
                   <div class="card-actions">
                     <button class="btn btn-subscribe" (click)="subscribe(plan, 'MONTHLY')" [disabled]="checkoutLoading">
@@ -348,6 +370,21 @@ import { QuoteRequestFormComponent } from '../pricing/quote-request-form.compone
       transform: translateY(-1px);
       box-shadow: var(--neu-extruded-hover);
     }
+    .wire-secondary-row {
+      margin-top: 0.75rem;
+    }
+    .btn-wire-link {
+      background: transparent;
+      border: none;
+      color: var(--neu-text-muted);
+      text-decoration: underline;
+      font-size: 0.85rem;
+      cursor: pointer;
+      padding: 0.25rem 0.5rem;
+    }
+    .btn-wire-link:hover:not(:disabled) {
+      color: var(--neu-accent);
+    }
 
     @media (max-width: 768px) {
       .choose-plan-page {
@@ -374,7 +411,7 @@ export class ChoosePlanComponent implements OnInit {
   orgName = '';
   orgEmail = '';
   orgCountry = '';
-  providersStatus: PaymentProvidersStatus = { chargilyConfigured: true, stripeConfigured: false };
+  providersStatus: PaymentProvidersStatus = { chargilyConfigured: false, stripeConfigured: false };
   showTransferModal = false;
   transferModalTitle = 'Activation par virement bancaire';
   transferSubmitLabel = 'Envoyer la demande';
@@ -398,6 +435,13 @@ export class ChoosePlanComponent implements OnInit {
       || (plan.marketVersion || '').toUpperCase() === 'DZ'
       || this.orgMarketVersion === 'DZ';
     return isDz ? this.providersStatus.chargilyConfigured : this.providersStatus.stripeConfigured;
+  }
+
+  getOnlineMethodLabel(plan: PricingPlan): string {
+    const isDz = (plan.currency || '').toUpperCase() === 'DZD'
+      || (plan.marketVersion || '').toUpperCase() === 'DZ'
+      || this.orgMarketVersion === 'DZ';
+    return isDz ? 'CIB / Edahabia' : 'Carte bancaire';
   }
 
   getPlanCurrencySymbol(plan: PricingPlan): string {
@@ -468,7 +512,7 @@ export class ChoosePlanComponent implements OnInit {
     });
   }
 
-  private openWireTransferModal(plan: PricingPlan, period: BillingPeriod) {
+  openWireTransferModal(plan: PricingPlan, period: BillingPeriod) {
     const sym = this.getPlanCurrencySymbol(plan);
     const durationLabel = period === 'ANNUAL' ? '1 an' : '1 mois';
     const price = period === 'ANNUAL' && plan.pricePerYear != null ? plan.pricePerYear : plan.pricePerMonth;

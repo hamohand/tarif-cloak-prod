@@ -305,6 +305,33 @@ Chart.register(...registerables);
                   <p class="plan-quota">Quota illimité</p>
                 }
               </div>
+              @if (selectedPlanForConfirmation && isPaidPlan(selectedPlanForConfirmation) && isOnlinePaymentAvailable(selectedPlanForConfirmation)) {
+                <div class="billing-period-selector" style="margin: 1rem 0;">
+                  <p style="font-weight: 600; margin-bottom: 0.5rem;">Choisissez la durée (sans reconduction automatique) :</p>
+                  <div style="display: flex; gap: 0.65rem; flex-wrap: wrap;">
+                    <button
+                      type="button"
+                      class="btn"
+                      [class.btn-primary]="selectedBillingPeriodForCheckout === 'MONTHLY'"
+                      [class.btn-secondary]="selectedBillingPeriodForCheckout !== 'MONTHLY'"
+                      (click)="selectedBillingPeriodForCheckout = 'MONTHLY'"
+                      [disabled]="isChangingPlan">
+                      1 mois ({{ selectedPlanForConfirmation.pricePerMonth | number:'1.0-2' }} {{ getPlanCurrencySymbol(selectedPlanForConfirmation) }})
+                    </button>
+                    @if (selectedPlanForConfirmation.pricePerYear != null && selectedPlanForConfirmation.pricePerYear > 0) {
+                      <button
+                        type="button"
+                        class="btn"
+                        [class.btn-primary]="selectedBillingPeriodForCheckout === 'ANNUAL'"
+                        [class.btn-secondary]="selectedBillingPeriodForCheckout !== 'ANNUAL'"
+                        (click)="selectedBillingPeriodForCheckout = 'ANNUAL'"
+                        [disabled]="isChangingPlan">
+                        1 an ({{ selectedPlanForConfirmation.pricePerYear | number:'1.0-0' }} {{ getPlanCurrencySymbol(selectedPlanForConfirmation) }})
+                      </button>
+                    }
+                  </div>
+                </div>
+              }
               @if (organization && organization.trialPermanentlyExpired) {
                 <p class="confirmation-warning-urgent">🔴 <strong>Action obligatoire :</strong> Votre essai gratuit étant définitivement terminé, vous devez valider un plan payant pour continuer à utiliser le service.</p>
                 <p class="confirmation-info">✅ <strong>Validation simple :</strong> Il suffit de valider ce plan payant. Votre compte organisation existant sera automatiquement mis à jour avec le nouveau plan. <strong>Aucune création de compte supplémentaire n'est nécessaire.</strong></p>
@@ -327,11 +354,16 @@ Chart.register(...registerables);
                   </button>
                 }
               } @else {
+                @if (selectedPlanForConfirmation && isPaidPlan(selectedPlanForConfirmation)) {
+                  <button type="button" class="btn btn-secondary" (click)="requestWireActivationForPlan(selectedPlanForConfirmation, selectedBillingPeriodForCheckout)" [disabled]="isChangingPlan">
+                    Ou régler par virement
+                  </button>
+                }
                 <button class="btn btn-primary" [class.btn-required]="organization && organization.trialPermanentlyExpired" (click)="changePricingPlan()" [disabled]="isChangingPlan">
                   @if (isChangingPlan) {
                     <span>Traitement en cours...</span>
                   } @else if (selectedPlanForConfirmation && isPaidPlan(selectedPlanForConfirmation)) {
-                    <span>Payer et activer le plan</span>
+                    <span>Payer {{ selectedBillingPeriodForCheckout === 'ANNUAL' ? '1 an' : '1 mois' }} en ligne</span>
                   } @else if (organization && organization.trialPermanentlyExpired) {
                     <span>Valider le plan</span>
                   } @else {
@@ -515,7 +547,7 @@ export class OrganizationStatsComponent implements OnInit {
   private router = inject(Router);
   private orgCredits = inject(OrganizationCreditsService);
 
-  providersStatus: PaymentProvidersStatus = { chargilyConfigured: true, stripeConfigured: false };
+  providersStatus: PaymentProvidersStatus = { chargilyConfigured: false, stripeConfigured: false };
 
   organization: Organization | null = null;
   currencySymbol$ = this.currencyService.getCurrencySymbol();
@@ -549,6 +581,7 @@ export class OrganizationStatsComponent implements OnInit {
   transferPlanId: number | null = null;
   transferBillingPeriod: BillingPeriod | null = null;
   transferPlanSummary = '';
+  selectedBillingPeriodForCheckout: BillingPeriod = 'MONTHLY';
 
   get confirmButtonTooltip(): string {
     return (!this.selectedPlanId && this.organization?.trialPermanentlyExpired)
@@ -837,6 +870,7 @@ export class OrganizationStatsComponent implements OnInit {
       const selectedPlan = this.pricingPlans.find(p => p.id === planId);
       if (selectedPlan) {
         this.selectedPlanForConfirmation = selectedPlan;
+    this.selectedBillingPeriodForCheckout = 'MONTHLY';
         // S'assurer que selectedPlanId est un number
         this.selectedPlanId = planId;
       }
@@ -916,6 +950,7 @@ export class OrganizationStatsComponent implements OnInit {
     }
 
     this.selectedPlanForConfirmation = selectedPlan;
+    this.selectedBillingPeriodForCheckout = 'MONTHLY';
     // S'assurer que selectedPlanId est bien défini
     if (!this.selectedPlanId && selectedPlan.id) {
       this.selectedPlanId = selectedPlan.id;
@@ -983,15 +1018,14 @@ export class OrganizationStatsComponent implements OnInit {
     if (isPaidPlan) {
       this.paymentService.createCheckout({
         pricingPlanId: planIdToUse,
-        successUrl: `${window.location.origin}/organization/stats`,
-        cancelUrl: `${window.location.origin}/organization/stats`
+        billingPeriod: this.selectedBillingPeriodForCheckout
       }).subscribe({
         next: (response) => {
           this.isChangingPlan = false;
           this.showConfirmModal = false;
           if (response.manualInvoiceFallback || response.url?.startsWith('/')) {
             this.notificationService.info(response.message || 'Activation par virement bancaire requise.');
-            this.router.navigateByUrl(response.url || `/organization/quote-requests?mode=virement&planId=${planIdToUse}`);
+            this.router.navigateByUrl(response.url || `/organization/quote-requests?mode=virement&planId=${planIdToUse}&period=${this.selectedBillingPeriodForCheckout}`);
             return;
           }
           window.location.href = response.url;

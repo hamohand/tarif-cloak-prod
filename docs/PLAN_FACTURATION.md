@@ -1,151 +1,122 @@
-# Plan de Facturation - HS-Code API
+# Plan de Facturation & Paiements — Intradia (TCI SaaS `saas-dz-ue`)
 
 ## Vue d'ensemble
 
-Ce document décrit le système de facturation en vigueur pour l'application HS-Code.
-
-**Dernière mise à jour** : Mars 2026
+Ce document décrit le modèle de facturation, le routage multi-devises (**Chargily Pay DZD** pour l'Algérie / **Stripe EUR** pour l'Europe et l'International), le maintien du virement bancaire en parallèle, et les rappels d'expiration automatiques.
 
 ---
 
-## Modèle de facturation actuel
+## Modèle de tarification et cycles
 
-### Plans disponibles
+### Plans disponibles (`V39`)
 
-| Type | Description |
-|---|---|
-| Essai gratuit | Période d'essai avec quota limité, sans facturation |
-| Plan mensuel | Forfait fixe mensuel avec quota de requêtes |
+| Type | Marchés | Description |
+|---|---|---|
+| `Essai gratuit` / `Invité` | `DZ` (DZD), `DEFAULT` (EUR) | Période d'essai unique (30 jours, quota limité, sans facturation) |
+| Forfaits payants (`Essentiel`, `Pro / Transit`, `Entreprise`) | `DZ` (DZD), `DEFAULT` (EUR) | Forfaits ponctuels **1 mois (`MONTHLY`)** ou **1 an (`ANNUAL`, 2 mois offerts)** |
 
-Le modèle **pay-per-request a été supprimé**. Seuls les plans mensuels et l'essai gratuit sont proposés.
+**Règles de cycle et d'accès :**
+- **Cycle exact de jour `J` à jour `J-1` inclus** :
+  - **1 mois (`MONTHLY`)** : du jour `J` au jour `J-1` du mois suivant inclus (`subscription_start_date` -> `subscription_end_date`).
+  - **1 an (`ANNUAL`)** : du jour `J` au jour `J-1` de l'année suivante inclus, découpé en **12 sous-cycles mensuels** dont le quota est réinitialisé automatiquement chaque mois par `MonthlyPlanSchedulerService`.
+- **Aucune reconduction automatique** : à l'échéance (`today > subscriptionEndDate`), les recherches assistées par IA sont suspendues jusqu'au renouvellement manuel (le décodage et la comparaison DZ <-> UE restent gratuits et illimités).
+- **Prolongation anticipée** : le renouvellement du **même plan** avant échéance (lorsque le quota mensuel n'est pas épuisé) prolonge l'abonnement à la suite de la date de fin existante (`extendFromCurrentEndDate = true`). En cas de quota épuisé ou de changement de plan, le nouveau cycle démarre immédiatement.
 
----
-
-## Plan Essai Gratuit
-
-- `trialPeriodDays` > 0 : durée de l'essai en jours
-- `pricePerMonth` : `null`
-- `monthlyQuota` : quota de requêtes incluses pendant l'essai
-
-**Règles :**
-- Une organisation ne peut utiliser l'essai qu'**une seule fois**
-- À l'issue de l'essai, l'accès HS-code est bloqué jusqu'à souscription d'un plan payant
-
----
-
-## Plans Mensuels
-
-- `pricePerMonth` : prix fixe mensuel en DZD
-- `monthlyQuota` : nombre de requêtes autorisées par mois (`null` = illimité)
-- `currency` : `DZD` (marché algérien)
-
-**Cycle mensuel :**
-- Commence le jour J (date de paiement)
-- Se termine le jour J−1 du mois suivant (`monthlyPlanEndDate`)
-- Exemple : paiement le 8 mars → accès du 8 mars au 7 avril inclus
-
-**Pas de renouvellement automatique :**
-- À l'expiration, l'accès est immédiatement bloqué
-- Le client doit manuellement souscrire un nouveau plan via Chargily
+**Contrôle d'accès (`PlanChangeService.canOrganizationMakeRequests`) :**
+1. Organisation active (`enabled = true`)
+2. Essai gratuit non expiré (pour les plans d'essai)
+3. Période active : `today <= effectiveSubscriptionEnd`
+4. Quota mensuel non atteint : `currentUsage < monthlyQuota`
 
 ---
 
-## Contrôle d'accès
+## Paiements automatiques (Chargily DZD & Stripe EUR) + Virement parallèle
 
-L'accès HS-code est bloqué dans deux cas :
+### Routage dynamique (`PaymentController`)
 
-1. **Plan expiré** : `LocalDate.now().isAfter(monthlyPlanEndDate)`
-2. **Quota épuisé** : `currentUsage >= monthlyQuota`
+| Marché / Devise du plan | Passerelle | Moyens supportés | Mode |
+|---|---|---|---|
+| `DZ` / `DZD` | **Chargily Pay v2** | CIB (SATIM), Edahabia (Algérie Poste) | Paiement ponctuel 1 mois ou 1 an |
+| `DEFAULT` / `EUR` | **Stripe Checkout** | Carte bancaire (`Mode.PAYMENT`) | Paiement ponctuel 1 mois ou 1 an |
 
-Point d'entrée : `InternalController.checkQuota()` → `OrganizationService.canOrganizationMakeRequests()`
+- **Virement bancaire en parallèle** : même lorsque Chargily ou Stripe sont configurés, l'utilisateur conserve une option secondaire visible sur `/choose-plan`, `/organization/stats` et `/organization/invoices/:id` pour demander une activation par virement bancaire (`/organization/quote-requests`).
+- **Repli automatique** : si les clés de la passerelle du marché cible sont absentes dans `.env`, `POST /api/payments/checkout` renvoie `manualInvoiceFallback = true` et redirige vers la demande par virement pré-remplie.
 
----
+### Flux de paiement en ligne
 
-## Paiement via Chargily Pay
-
-### Flux complet
-
-```
-Utilisateur sélectionne un plan payant dans /organization/stats
-→ Clic "Payer avec Chargily"
-Frontend → POST /api/payments/chargily/checkout  { pricingPlanId, successUrl, cancelUrl }
-         ← { url: "https://pay.chargily.com/..." }
-Frontend redirige vers url (window.location.href)
-Utilisateur paie (CIB ou EDAHABIA)
-Chargily → POST /api/webhooks/chargily  (checkout.paid)
-Backend  → OrganizationService.activatePlanAfterPayment()
-         → Plan activé, monthlyPlanStartDate/EndDate initialisés
-Utilisateur redirigé vers /organization/stats (successUrl)
+```text
+Utilisateur sur /choose-plan, /organization/stats ou /organization/invoices/:id
+  -> POST /api/payments/checkout { pricingPlanId, billingPeriod: MONTHLY | ANNUAL }
+     (ou POST /api/payments/invoices/{invoiceId}/checkout)
+  <- { sessionId, url }  (URLs de redirection validées par PaymentRedirectUrlResolver)
+Redirection vers Chargily / Stripe
+  -> L'utilisateur valide son paiement
+Webhook asynchrone (POST /api/webhooks/chargily ou POST /api/webhooks/stripe)
+  -> Vérification signature (HMAC-SHA256 Chargily / Stripe-Signature)
+  -> OnlinePaymentFulfillmentService (transactionnel + idempotent via processed_webhook_event, V47)
+     1. Enregistrement Payment (SUCCEEDED)
+     2. Activation forfait (PlanChangeService.activatePlan) + email de confirmation
+     3. Génération d'une facture locale PAID (InvoiceService.generatePaidSubscriptionInvoice)
+        ou passage de la facture existante à PAID
+Retour utilisateur sur /payment/success (ou /payment/cancel en cas d'abandon)
+  -> Polling léger sur GET /api/payments/confirmation-status + rafraîchissement des crédits
 ```
 
-### Plans gratuits / essai
+### Idempotence et sécurité (`V47`)
 
-Les plans sans prix (`pricePerMonth = 0` ou `null`) sont activés directement sans paiement via `PUT /api/user/organization/pricing-plan`.
-
-### Metadata transmises à Chargily
-
-```json
-{
-  "organization_id": "6",
-  "pricing_plan_id": "9",
-  "invoice_id": "1"
-}
-```
-
-### Événements webhook gérés
-
-| Événement | Action backend |
-|---|---|
-| `checkout.paid` | Enregistre le paiement, active le plan, marque la facture PAID |
-| `checkout.failed` | Enregistre le paiement avec statut FAILED |
-| `checkout.canceled` | Enregistre le paiement avec statut CANCELED |
-
-### Sécurité webhook
-
-- Signature HMAC-SHA256 vérifiée sur chaque requête entrante
-- Comparaison time-safe via `MessageDigest.isEqual()`
-- Route publique (pas de JWT) : `/webhooks/chargily`
+- **Table `processed_webhook_event`** (`UNIQUE (provider, event_id)`) + déduplication sur `payment_provider_payment_id` / `payment_provider_payment_intent_id` : empêche toute double activation ou double facture en cas de réessai webhook.
+- **Anti-redirection ouverte** : `PaymentRedirectUrlResolver` n'accepte que les chemins relatifs (`/…`) ou les URLs partageant la même origine que `app.base-url` (`FRONTEND_URL`).
+- **Chargily** : signature HMAC-SHA256 sur l'en-tête `signature` (utilise `CHARGILY_WEBHOOK_SECRET` si défini, sinon `CHARGILY_SECRET_KEY`).
+- **Stripe** : vérification `Webhook.constructEvent` avec `STRIPE_WEBHOOK_SECRET`, traitement sur `checkout.session.completed` (`payment_status = paid`), en ignorant `payment_intent.succeeded` lorsqu'il porte `checkout_origin = tci_checkout`.
 
 ---
 
-## Scheduler
+## Rappels d'expiration et facturation
 
-`MonthlyPlanSchedulerService` — cron `0 0 0 * * ?` (minuit)
-
-**Seule tâche active :**
-- Appliquer les changements de plan en attente (`pendingMonthlyPlanId`) dont la date d'effet est arrivée
-
-**Tâches supprimées :**
-- ~~Reconduction automatique des plans expirés~~ (supprimée)
-- ~~Application des changements pay-per-request~~ (supprimée)
-
----
-
-## Factures
-
-- Générées automatiquement à la souscription d'un plan
-- Marquées `PAID` par le webhook `checkout.paid` via `invoice_id` dans les metadata
-- `InvoiceService` gère la création ; `InvoiceRepository` la persistance
+- **Rappels J−7 et J−2** (`MonthlyPlanSchedulerService.sendSubscriptionExpirationReminders`, cron `0 0 8 * * ?`) :
+  - Cible les organisations actives ayant un forfait payant arrivant à échéance dans **7 jours** ou **2 jours**.
+  - Envoie un email `multipart/alternative` HTML + texte (`EmailService.sendSubscriptionExpirationReminderEmail`) avec lien direct vers `/choose-plan`.
+  - Suivi idempotent dans les colonnes `organization.expiration_reminder_7d_sent_for` et `expiration_reminder_2d_sent_for` (`V47`).
+- **Factures** :
+  - Chaque paiement en ligne de forfait génère automatiquement une facture locale `PAID` (`INV-YYYYMM-ORG-ONLINE`, téléchargeable en PDF depuis `/organization/invoices`).
+  - Les factures `PENDING` ou `OVERDUE` peuvent être réglées en ligne depuis `/organization/invoices/:id`.
 
 ---
 
-## Configuration
+## Configuration `.env` et tests sandbox
 
 ```env
-CHARGILY_API_KEY=...       # Clé secrète Chargily (Bearer token pour l'API)
-CHARGILY_SECRET_KEY=...    # Clé de signature HMAC pour les webhooks
+# Chargily Pay (DZD)
+CHARGILY_SECRET_KEY=test_sk_...
+# CHARGILY_WEBHOOK_SECRET=        # Optionnel (sinon CHARGILY_SECRET_KEY est utilisé)
+CHARGILY_API_URL=https://pay.chargily.net/test/api/v2
+
+# Stripe (EUR)
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_PUBLISHABLE_KEY=pk_test_...
+STRIPE_WEBHOOK_SECRET=whsec_...
 ```
 
-- Dashboard test : `https://pay.chargily.com/test/dashboard/developers-corner`
-- Dashboard production : `https://pay.chargily.com/dashboard/developers-corner`
-- URL webhook à configurer dans Chargily : `https://[domaine]/api/webhooks/chargily`
+- **Webhooks à déclarer en production** :
+  - Chargily : `https://<FRONTEND_DOMAIN>/api/webhooks/chargily`
+  - Stripe : `https://<FRONTEND_DOMAIN>/api/webhooks/stripe` (événements : `checkout.session.completed`, `checkout.session.expired`, `payment_intent.payment_failed`)
+- **Test local Stripe CLI** :
+  ```bash
+  stripe listen --forward-to localhost:8081/webhooks/stripe
+  ```
 
 ---
 
 ## Endpoints paiement
 
-| Méthode | Endpoint | Description |
-|---|---|---|
-| POST | `/api/payments/chargily/checkout` | Créer un checkout pour un plan |
-| POST | `/api/payments/chargily/checkout/invoice` | Créer un checkout pour une facture existante |
-| POST | `/webhooks/chargily` | Réception des webhooks Chargily (public) |
+| Méthode | Endpoint | Accès | Description |
+|---|---|---|---|
+| GET | `/api/payments/providers-status` | Public | Indique si Chargily / Stripe sont configurés |
+| GET | `/api/payments/wire-transfer-info` | Public | Coordonnées bancaires virement (si configurées) |
+| POST | `/api/payments/checkout` | `ORGANIZATION` | Crée une session checkout (1 mois ou 1 an) ou repli virement |
+| POST | `/api/payments/invoices/{invoiceId}/checkout` | `ORGANIZATION` | Crée une session checkout pour régler une facture |
+| GET | `/api/payments/confirmation-status` | `ORGANIZATION` | Statut consolidé paiement + activation pour `/payment/success` |
+| GET | `/api/payments/checkout-session/{sessionId}` | `ORGANIZATION` | Statut session Stripe (vérifie l'appartenance à l'organisation) |
+| GET | `/api/payments/my-payments` | `ORGANIZATION` | Historique des paiements de l'organisation |
+| POST | `/api/webhooks/chargily` | Public (HMAC) | Réception des webhooks Chargily Pay |
+| POST | `/api/webhooks/stripe` | Public (Stripe-Signature) | Réception des webhooks Stripe |

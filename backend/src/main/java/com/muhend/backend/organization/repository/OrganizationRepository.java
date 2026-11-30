@@ -68,5 +68,14 @@ public interface OrganizationRepository extends JpaRepository<Organization, Long
      */
     @Query("SELECT o FROM Organization o WHERE o.trialExpiresAt IS NOT NULL AND o.trialExpiresAt < :date AND (o.trialPermanentlyExpired IS NULL OR o.trialPermanentlyExpired = false)")
     List<Organization> findByTrialExpiresAtBeforeAndTrialPermanentlyExpiredFalse(@Param("date") LocalDateTime date);
+
+    /**
+     * Trouve les organisations actives ayant un plan dont la date d'échéance effective
+     * (subscriptionEndDate ou à défaut monthlyPlanEndDate) correspond à l'une des dates cibles (ex. J+7 ou J+2).
+     */
+    @Query("SELECT o FROM Organization o WHERE o.enabled = true AND o.pricingPlanId IS NOT NULL " +
+           "AND ((o.subscriptionEndDate IS NOT NULL AND o.subscriptionEndDate IN :targetDates) " +
+           "OR (o.subscriptionEndDate IS NULL AND o.monthlyPlanEndDate IN :targetDates))")
+    List<Organization> findEnabledWithEffectiveEndDateIn(@Param("targetDates") List<LocalDate> targetDates);
 }
 

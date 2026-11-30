@@ -1,5 +1,6 @@
 package com.muhend.backend.organization.service;
 
+import com.muhend.backend.email.service.EmailService;
 import com.muhend.backend.invoice.service.InvoiceService;
 import com.muhend.backend.organization.dto.QuotaCheckResult;
 import com.muhend.backend.organization.model.BillingPeriod;
@@ -8,6 +9,7 @@ import com.muhend.backend.organization.repository.OrganizationRepository;
 import com.muhend.backend.pricing.dto.PricingPlanDto;
 import com.muhend.backend.pricing.service.PricingPlanService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,18 +35,31 @@ public class MonthlyPlanSchedulerService {
     private final InvoiceService invoiceService;
     private final QuotaService quotaService;
     private final PlanChangeService planChangeService;
-    
+    private final EmailService emailService;
+
+    @Autowired
+    public MonthlyPlanSchedulerService(
+            OrganizationRepository organizationRepository,
+            PricingPlanService pricingPlanService,
+            InvoiceService invoiceService,
+            QuotaService quotaService,
+            PlanChangeService planChangeService,
+            EmailService emailService) {
+        this.organizationRepository = organizationRepository;
+        this.pricingPlanService = pricingPlanService;
+        this.invoiceService = invoiceService;
+        this.quotaService = quotaService;
+        this.planChangeService = planChangeService;
+        this.emailService = emailService;
+    }
+
     public MonthlyPlanSchedulerService(
             OrganizationRepository organizationRepository,
             PricingPlanService pricingPlanService,
             InvoiceService invoiceService,
             QuotaService quotaService,
             PlanChangeService planChangeService) {
-        this.organizationRepository = organizationRepository;
-        this.pricingPlanService = pricingPlanService;
-        this.invoiceService = invoiceService;
-        this.quotaService = quotaService;
-        this.planChangeService = planChangeService;
+        this(organizationRepository, pricingPlanService, invoiceService, quotaService, planChangeService, null);
     }
     
     /**
@@ -226,5 +241,82 @@ public class MonthlyPlanSchedulerService {
         org.setPendingMonthlyPlanChangeDate(null);
         
         organizationRepository.save(org);
+    }
+
+    /**
+     * Envoie chaque matin à 8h00 des rappels d'échéance à J-7 et J-2 avant la fin d'abonnement
+     * pour les forfaits payants (1 mois / 1 an sans reconduction automatique), de façon idempotente.
+     */
+    @Scheduled(cron = "0 0 8 * * ?")
+    @Transactional
+    public void sendSubscriptionExpirationReminders() {
+        if (emailService == null) {
+            log.warn("EmailService indisponible : rappels d'expiration J-7 / J-2 ignorés.");
+            return;
+        }
+        LocalDate today = LocalDate.now();
+        LocalDate target7d = today.plusDays(7);
+        LocalDate target2d = today.plusDays(2);
+
+        List<Organization> candidates = organizationRepository
+                .findEnabledWithEffectiveEndDateIn(List.of(target7d, target2d));
+        if (candidates == null || candidates.isEmpty()) {
+            return;
+        }
+
+        for (Organization org : candidates) {
+            if (org.getEmail() == null || org.getEmail().isBlank() || org.getPricingPlanId() == null) {
+                continue;
+            }
+            if (org.getTrialExpiresAt() != null) {
+                continue;
+            }
+            try {
+                PricingPlanDto plan = pricingPlanService.getPricingPlanById(org.getPricingPlanId());
+                if (plan == null || !isPaidPeriodicPlan(plan)) {
+                    continue;
+                }
+                LocalDate effectiveEnd = org.getSubscriptionEndDate() != null
+                        ? org.getSubscriptionEndDate()
+                        : org.getMonthlyPlanEndDate();
+                if (effectiveEnd == null) {
+                    continue;
+                }
+
+                if (target7d.equals(effectiveEnd) && !target7d.equals(org.getExpirationReminder7dSentFor())) {
+                    emailService.sendSubscriptionExpirationReminderEmail(
+                            org.getEmail().trim(),
+                            org.getName(),
+                            plan.getName(),
+                            org.getBillingPeriod(),
+                            effectiveEnd,
+                            7);
+                    org.setExpirationReminder7dSentFor(effectiveEnd);
+                    organizationRepository.save(org);
+                } else if (target2d.equals(effectiveEnd) && !target2d.equals(org.getExpirationReminder2dSentFor())) {
+                    emailService.sendSubscriptionExpirationReminderEmail(
+                            org.getEmail().trim(),
+                            org.getName(),
+                            plan.getName(),
+                            org.getBillingPeriod(),
+                            effectiveEnd,
+                            2);
+                    org.setExpirationReminder2dSentFor(effectiveEnd);
+                    organizationRepository.save(org);
+                }
+            } catch (Exception e) {
+                log.error("❌ Erreur lors de l'envoi du rappel d'expiration pour l'organisation {}: {}",
+                        org.getId(), e.getMessage(), e);
+            }
+        }
+    }
+
+    private boolean isPaidPeriodicPlan(PricingPlanDto plan) {
+        if (plan.getTrialPeriodDays() != null && plan.getTrialPeriodDays() > 0) {
+            return false;
+        }
+        boolean hasMonthly = plan.getPricePerMonth() != null && plan.getPricePerMonth().compareTo(BigDecimal.ZERO) > 0;
+        boolean hasAnnual = plan.getPricePerYear() != null && plan.getPricePerYear().compareTo(BigDecimal.ZERO) > 0;
+        return hasMonthly || hasAnnual;
     }
 }

@@ -3,6 +3,9 @@ import { CommonModule } from '@angular/common';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { InvoiceService, Invoice } from '../../../core/services/invoice.service';
 import { NotificationService } from '../../../core/services/notification.service';
+import { PaymentService, PaymentProvidersStatus } from '../../../core/services/payment.service';
+import { OrganizationAccountService } from '../../../core/services/organization-account.service';
+import { catchError, of } from 'rxjs';
 
 @Component({
   selector: 'app-invoice-detail',
@@ -149,6 +152,19 @@ import { NotificationService } from '../../../core/services/notification.service
             <button class="btn btn-primary" (click)="downloadPdf()">
               📥 Télécharger le PDF
             </button>
+            @if (canPayInvoice()) {
+              @if (isOnlinePaymentAvailable()) {
+                <button class="btn btn-pay" (click)="payOnline()" [disabled]="paying">
+                  {{ paying ? 'Redirection...' : '💳 Payer cette facture en ligne' }}
+                </button>
+              }
+              <a
+                class="btn btn-secondary"
+                [routerLink]="['/organization/quote-requests']"
+                [queryParams]="{ mode: 'invoice', invoiceId: invoice.id }">
+                🏦 Payer par virement bancaire
+              </a>
+            }
           </div>
         </div>
       }
@@ -415,8 +431,24 @@ import { NotificationService } from '../../../core/services/notification.service
 
     .invoice-actions {
       display: flex;
+      flex-wrap: wrap;
       gap: 1rem;
       margin-top: 1rem;
+    }
+
+    .btn-pay {
+      background: #10B981;
+      color: #fff;
+      box-shadow: var(--neu-extruded-sm, 5px 5px 10px rgba(163,177,198,0.5), -5px -5px 10px rgba(255,255,255,0.4));
+    }
+
+    .btn-secondary {
+      background: var(--neu-bg, #E0E5EC);
+      color: var(--neu-accent, #6C63FF);
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      box-shadow: var(--neu-extruded-sm, 5px 5px 10px rgba(163,177,198,0.5), -5px -5px 10px rgba(255,255,255,0.4));
     }
 
     .btn {
@@ -467,14 +499,27 @@ import { NotificationService } from '../../../core/services/notification.service
 export class InvoiceDetailComponent implements OnInit {
   invoiceService = inject(InvoiceService);
   private notificationService = inject(NotificationService);
+  private paymentService = inject(PaymentService);
+  private orgAccountService = inject(OrganizationAccountService);
   private route = inject(ActivatedRoute);
   private router = inject(Router);
 
   invoice: Invoice | null = null;
   loading = false;
+  paying = false;
   error: string | null = null;
+  providersStatus: PaymentProvidersStatus = { chargilyConfigured: false, stripeConfigured: false };
+  isDzMarket = false;
 
   ngOnInit() {
+    this.paymentService.getProvidersStatus().subscribe(status => {
+      this.providersStatus = status;
+    });
+    this.orgAccountService.getMyOrganization().pipe(catchError(() => of(null))).subscribe(org => {
+      if (org) {
+        this.isDzMarket = org.marketVersion?.toUpperCase() === 'DZ' || org.country?.toUpperCase() === 'DZ';
+      }
+    });
     const id = this.route.snapshot.paramMap.get('id');
     if (id) {
       this.loadInvoice(parseInt(id, 10));
@@ -515,8 +560,39 @@ export class InvoiceDetailComponent implements OnInit {
     });
   }
 
+  canPayInvoice(): boolean {
+    return !!this.invoice
+      && (this.invoice.status === 'PENDING' || this.invoice.status === 'OVERDUE')
+      && this.invoice.totalAmount > 0;
+  }
+
+  isOnlinePaymentAvailable(): boolean {
+    return this.isDzMarket ? this.providersStatus.chargilyConfigured : this.providersStatus.stripeConfigured;
+  }
+
+  payOnline() {
+    if (!this.invoice || this.paying) return;
+    this.paying = true;
+    this.paymentService.payInvoice(this.invoice.id).subscribe({
+      next: session => {
+        this.paying = false;
+        if (session.manualInvoiceFallback || session.url?.startsWith('/')) {
+          this.notificationService.info(session.message || 'Règlement par virement bancaire requis.');
+          this.router.navigateByUrl(session.url || `/organization/quote-requests?mode=invoice&invoiceId=${this.invoice!.id}`);
+          return;
+        }
+        window.location.href = session.url;
+      },
+      error: err => {
+        this.paying = false;
+        console.error('Erreur paiement facture:', err);
+        this.notificationService.error(err.error?.message || 'Erreur lors de l\'initialisation du paiement.');
+      }
+    });
+  }
+
   goBack() {
-    this.router.navigate(['/invoices']);
+    this.router.navigate(['/organization/invoices']);
   }
 
   formatDate(dateString: string): string {

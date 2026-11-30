@@ -180,9 +180,9 @@ import { Subject, of } from 'rxjs';
       <div class="pricing-footer">
         <p>
           @if (selectedMarket === 'DZ') {
-            Tarifs en Dinars Algériens (DA) · {{ providersStatus.chargilyConfigured ? 'Règlement par carte CIB / Edahabia (Chargily) ou par virement bancaire.' : 'Activation par virement bancaire (période de jour j à jour j-1).' }}
+            Tarifs en Dinars Algériens (DA) · {{ providersStatus.chargilyConfigured ? 'Règlement ponctuel (1 mois ou 1 an, sans reconduction automatique) par carte CIB / Edahabia (Chargily) ou par virement bancaire.' : 'Activation par virement bancaire (1 mois ou 1 an, période de jour j à jour j-1).' }}
           } @else {
-            Tarifs en Euros HT (€) · {{ providersStatus.stripeConfigured ? 'Règlement sécurisé par carte bancaire ou prélèvement SEPA (Stripe), ou par virement bancaire.' : 'Activation par virement bancaire (SEPA / SWIFT, période de jour j à jour j-1).' }}
+            Tarifs en Euros HT (€) · {{ providersStatus.stripeConfigured ? 'Règlement ponctuel sécurisé (1 mois ou 1 an, sans reconduction automatique) par carte bancaire (Stripe) ou par virement bancaire.' : 'Activation par virement bancaire (SEPA / SWIFT, 1 mois ou 1 an, période de jour j à jour j-1).' }}
           }
         </p>
         <div class="footer-actions">
@@ -708,7 +708,7 @@ export class PricingPlansComponent implements OnInit, OnDestroy {
 
   plans: PricingPlan[] = [];
   selectedMarket: MarketCode = this.currencyService.getSelectedMarket();
-  providersStatus: PaymentProvidersStatus = { chargilyConfigured: true, stripeConfigured: false };
+  providersStatus: PaymentProvidersStatus = { chargilyConfigured: false, stripeConfigured: false };
   loading = true;
   error = '';
   showQuoteForm = false;

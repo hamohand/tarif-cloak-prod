@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable, of } from 'rxjs';
 import { catchError, shareReplay } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
@@ -21,9 +21,37 @@ export interface CreateCheckoutRequest {
   cancelUrl?: string;
 }
 
+export interface PayInvoiceRequest {
+  successUrl?: string;
+  cancelUrl?: string;
+}
+
 export interface PaymentProvidersStatus {
   chargilyConfigured: boolean;
   stripeConfigured: boolean;
+}
+
+export interface PaymentConfirmationStatus {
+  organizationId: number;
+  organizationName?: string;
+  pricingPlanId?: number | null;
+  pricingPlanName?: string | null;
+  billingPeriod?: BillingPeriod | null;
+  subscriptionStartDate?: string | null;
+  subscriptionEndDate?: string | null;
+  monthlyQuota?: number | null;
+  canMakeRequests: boolean;
+  paymentConfirmed: boolean;
+  latestPayment?: {
+    id: number;
+    provider: string;
+    amount: number;
+    currency: string;
+    status: string;
+    paidAt?: string | null;
+    invoiceId?: number | null;
+    providerPaymentId?: string | null;
+  };
 }
 
 export interface WireTransferMarketDetails {
@@ -55,10 +83,25 @@ export class PaymentService {
     return this.http.post<CheckoutSessionResponse>(`${this.apiUrl}/checkout`, request);
   }
 
+  payInvoice(invoiceId: number, request?: PayInvoiceRequest): Observable<CheckoutSessionResponse> {
+    return this.http.post<CheckoutSessionResponse>(
+      `${this.apiUrl}/invoices/${invoiceId}/checkout`,
+      request ?? {}
+    );
+  }
+
+  getConfirmationStatus(sessionId?: string | null): Observable<PaymentConfirmationStatus> {
+    let params = new HttpParams();
+    if (sessionId) {
+      params = params.set('sessionId', sessionId);
+    }
+    return this.http.get<PaymentConfirmationStatus>(`${this.apiUrl}/confirmation-status`, { params });
+  }
+
   getProvidersStatus(): Observable<PaymentProvidersStatus> {
     if (!this.providersStatus$) {
       this.providersStatus$ = this.http.get<PaymentProvidersStatus>(`${this.apiUrl}/providers-status`).pipe(
-        catchError(() => of({ chargilyConfigured: true, stripeConfigured: false })),
+        catchError(() => of({ chargilyConfigured: false, stripeConfigured: false })),
         shareReplay({ bufferSize: 1, refCount: false })
       );
     }

@@ -2,12 +2,12 @@ package com.muhend.backend.payment.controller;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.muhend.backend.invoice.model.Invoice;
-import com.muhend.backend.invoice.repository.InvoiceRepository;
-import com.muhend.backend.organization.service.PlanChangeService;
+import com.muhend.backend.organization.model.BillingPeriod;
 import com.muhend.backend.payment.config.ChargilyConfig;
 import com.muhend.backend.payment.model.Payment;
-import com.muhend.backend.payment.repository.PaymentRepository;
+import com.muhend.backend.payment.service.OnlinePaymentFulfillmentService;
+import com.muhend.backend.payment.service.OnlinePaymentFulfillmentService.FailedPaymentCommand;
+import com.muhend.backend.payment.service.OnlinePaymentFulfillmentService.SuccessfulPaymentCommand;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -19,15 +19,17 @@ import javax.crypto.spec.SecretKeySpec;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.Locale;
 import java.util.Map;
 
 /**
- * Controller pour recevoir les webhooks Chargily Pay.
- * Route : POST /webhooks/chargily (public via SecurityConfig /webhooks/**)
+ * Controller pour recevoir les webhooks Chargily Pay v2.
+ * Route : POST /webhooks/chargily (public via SecurityConfig /webhooks/**).
  *
  * La sécurité est assurée par vérification HMAC-SHA256 de la signature.
+ * Le traitement est atomique et idempotent via OnlinePaymentFulfillmentService.
  */
 @RestController
 @RequestMapping("/webhooks/chargily")
@@ -35,16 +37,16 @@ import java.util.Map;
 @Slf4j
 public class ChargilyWebhookController {
 
+    private static final String PROVIDER = "chargily";
+
     private final ChargilyConfig config;
-    private final PaymentRepository paymentRepository;
-    private final InvoiceRepository invoiceRepository;
     private final ObjectMapper objectMapper;
-    private final PlanChangeService planChangeService;
+    private final OnlinePaymentFulfillmentService fulfillmentService;
 
     @PostMapping
     public ResponseEntity<String> handleWebhook(
             @RequestBody String payload,
-            @RequestHeader("signature") String signature) {
+            @RequestHeader(value = "signature", required = false) String signature) {
 
         if (!config.isConfigured()) {
             log.error("Chargily non configuré (clé API manquante)");
@@ -52,8 +54,8 @@ public class ChargilyWebhookController {
                     .body("Chargily not configured");
         }
 
-        if (!verifySignature(payload, signature)) {
-            log.error("Signature webhook Chargily invalide");
+        if (signature == null || signature.isBlank() || !verifySignature(payload, signature)) {
+            log.error("Signature webhook Chargily absente ou invalide");
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Invalid signature");
         }
 
@@ -61,18 +63,24 @@ public class ChargilyWebhookController {
             Map<String, Object> event = objectMapper.readValue(
                     payload, new TypeReference<Map<String, Object>>() {});
 
-            String type = (String) event.get("type");
-            String eventId = (String) event.get("id");
+            String type = asString(event.get("type"));
+            String eventId = asString(event.get("id"));
 
             log.info("Webhook Chargily reçu: type={}, id={}", type, eventId);
 
             @SuppressWarnings("unchecked")
             Map<String, Object> data = (Map<String, Object>) event.get("data");
+            if (data == null) {
+                log.warn("Payload webhook Chargily sans objet data (type={}, id={})", type, eventId);
+                return ResponseEntity.ok("ok");
+            }
 
             switch (type != null ? type : "") {
-                case "checkout.paid"     -> handlePaid(data);
-                case "checkout.failed"   -> handleFailed(data);
-                case "checkout.canceled" -> handleCanceled(data);
+                case "checkout.paid"     -> handlePaid(eventId, type, data);
+                case "checkout.failed"   -> handleFailedOrCanceled(eventId, type, data, Payment.PaymentStatus.FAILED,
+                        "Échec paiement Chargily", "Paiement échoué ou refusé");
+                case "checkout.canceled" -> handleFailedOrCanceled(eventId, type, data, Payment.PaymentStatus.CANCELED,
+                        "Paiement Chargily annulé", null);
                 default -> log.debug("Événement Chargily non géré: {}", type);
             }
 
@@ -85,144 +93,164 @@ public class ChargilyWebhookController {
         return ResponseEntity.ok("ok");
     }
 
-    /**
-     * Paiement réussi : enregistre le paiement et marque la facture comme payée.
-     */
-    @SuppressWarnings("unchecked")
-    private void handlePaid(Map<String, Object> data) {
-        String checkoutId = (String) data.get("id");
-        Number amountRaw  = (Number) data.get("amount");
-        BigDecimal amount = amountRaw != null
-                ? BigDecimal.valueOf(amountRaw.longValue()) : BigDecimal.ZERO;
+    private void handlePaid(String eventId, String eventType, Map<String, Object> data) {
+        String checkoutId = asString(data.get("id"));
+        BigDecimal amount = parseAmount(data.get("amount"));
+        String currency = config.getCurrency() != null && !config.getCurrency().isBlank()
+                ? config.getCurrency().toUpperCase(Locale.ROOT)
+                : "DZD";
+        String paymentMethod = asString(data.get("payment_method"));
 
-        Map<String, String> metadata = (Map<String, String>) data.get("metadata");
-        if (metadata == null) {
+        Map<String, String> metadata = extractMetadata(data.get("metadata"));
+        if (metadata.isEmpty()) {
             log.warn("Pas de metadata dans checkout.paid: checkoutId={}", checkoutId);
             return;
         }
 
-        String orgIdStr     = metadata.get("organization_id");
-        String invoiceIdStr = metadata.get("invoice_id");
-        String planIdStr    = metadata.get("pricing_plan_id");
-
-        Long organizationId = orgIdStr != null ? Long.parseLong(orgIdStr) : null;
+        Long organizationId = parseLongSafe(metadata.get("organization_id"));
         if (organizationId == null) {
-            log.warn("organization_id manquant dans les metadata Chargily: checkoutId={}", checkoutId);
+            log.warn("organization_id manquant ou invalide dans metadata Chargily: checkoutId={}", checkoutId);
             return;
         }
 
-        // Créer l'enregistrement de paiement
-        Payment payment = new Payment();
-        payment.setOrganizationId(organizationId);
-        payment.setAmount(amount);
-        payment.setCurrency("DZD");
-        payment.setStatus(Payment.PaymentStatus.SUCCEEDED);
-        payment.setPaymentProvider("chargily");
-        payment.setPaymentProviderPaymentId(checkoutId);
-        payment.setDescription("Paiement Chargily" + (invoiceIdStr != null ? " — Facture #" + invoiceIdStr : ""));
-        payment.setPaidAt(LocalDateTime.now());
-        paymentRepository.save(payment);
+        Long invoiceId = parseLongSafe(metadata.get("invoice_id"));
+        Long planId = parseLongSafe(metadata.get("pricing_plan_id"));
+        BillingPeriod billingPeriod = parseBillingPeriod(metadata.get("billing_period"));
+        String effectiveEventId = (eventId != null && !eventId.isBlank())
+                ? eventId
+                : (checkoutId != null ? checkoutId + ":paid" : null);
 
-        log.info("Paiement Chargily enregistré: id={}, organizationId={}, amount={} DZD",
-                payment.getId(), organizationId, amount);
-
-        // Activer le plan tarifaire si pricing_plan_id présent
-        if (planIdStr != null) {
-            try {
-                Long planId = Long.parseLong(planIdStr);
-                planChangeService.activatePlanAfterPayment(organizationId, planId);
-            } catch (Exception e) {
-                log.error("Erreur lors de l'activation du plan {} pour l'organisation {}: {}",
-                        planIdStr, organizationId, e.getMessage());
-            }
-        }
-
-        // Marquer la facture comme payée si invoice_id présent
-        if (invoiceIdStr != null) {
-            try {
-                Long invoiceId = Long.parseLong(invoiceIdStr);
-                invoiceRepository.findById(invoiceId).ifPresent(invoice -> {
-                    invoice.setStatus(Invoice.InvoiceStatus.PAID);
-                    invoice.setPaidAt(LocalDateTime.now());
-                    invoice.setPaymentId(payment.getId());
-                    invoice.setPaymentProvider("chargily");
-                    invoice.setPaymentProviderInvoiceId(checkoutId);
-                    invoiceRepository.save(invoice);
-                    log.info("Facture marquée PAID: invoiceId={}", invoiceId);
-                });
-            } catch (NumberFormatException e) {
-                log.warn("invoice_id invalide dans les metadata Chargily: {}", invoiceIdStr);
-            }
-        }
+        fulfillmentService.fulfillSuccessfulPayment(
+                SuccessfulPaymentCommand.builder()
+                        .provider(PROVIDER)
+                        .eventId(effectiveEventId)
+                        .eventType(eventType != null ? eventType : "checkout.paid")
+                        .providerPaymentId(checkoutId)
+                        .organizationId(organizationId)
+                        .pricingPlanId(planId)
+                        .billingPeriod(billingPeriod)
+                        .invoiceId(invoiceId)
+                        .amount(amount)
+                        .currency(currency)
+                        .paymentMethod(paymentMethod != null ? paymentMethod : "chargily")
+                        .description("Paiement Chargily"
+                                + (planId != null ? " — " + billingPeriod.getFrenchLabel() : "")
+                                + (invoiceId != null ? " — Facture #" + invoiceId : ""))
+                        .build()
+        );
     }
 
-    /**
-     * Paiement échoué : enregistre l'échec.
-     */
-    @SuppressWarnings("unchecked")
-    private void handleFailed(Map<String, Object> data) {
-        String checkoutId = (String) data.get("id");
-        Number amountRaw  = (Number) data.get("amount");
+    private void handleFailedOrCanceled(
+            String eventId,
+            String eventType,
+            Map<String, Object> data,
+            Payment.PaymentStatus status,
+            String description,
+            String failureReason) {
+        String checkoutId = asString(data.get("id"));
+        BigDecimal amount = parseAmount(data.get("amount"));
+        String currency = config.getCurrency() != null && !config.getCurrency().isBlank()
+                ? config.getCurrency().toUpperCase(Locale.ROOT)
+                : "DZD";
 
-        Map<String, String> metadata = (Map<String, String>) data.get("metadata");
-        String orgIdStr = metadata != null ? metadata.get("organization_id") : null;
+        Map<String, String> metadata = extractMetadata(data.get("metadata"));
+        Long organizationId = parseLongSafe(metadata.get("organization_id"));
+        String effectiveEventId = (eventId != null && !eventId.isBlank())
+                ? eventId
+                : (checkoutId != null ? checkoutId + ":" + status.name().toLowerCase(Locale.ROOT) : null);
 
-        Payment payment = new Payment();
-        if (orgIdStr != null) payment.setOrganizationId(Long.parseLong(orgIdStr));
-        payment.setAmount(amountRaw != null ? BigDecimal.valueOf(amountRaw.longValue()) : BigDecimal.ZERO);
-        payment.setCurrency("DZD");
-        payment.setStatus(Payment.PaymentStatus.FAILED);
-        payment.setPaymentProvider("chargily");
-        payment.setPaymentProviderPaymentId(checkoutId);
-        payment.setDescription("Échec paiement Chargily");
-        payment.setFailureReason("Paiement échoué ou refusé");
-        paymentRepository.save(payment);
-
-        log.warn("Paiement Chargily échoué: checkoutId={}", checkoutId);
-    }
-
-    /**
-     * Paiement annulé : enregistre l'annulation.
-     */
-    @SuppressWarnings("unchecked")
-    private void handleCanceled(Map<String, Object> data) {
-        String checkoutId = (String) data.get("id");
-        Number amountRaw  = (Number) data.get("amount");
-
-        Map<String, String> metadata = (Map<String, String>) data.get("metadata");
-        String orgIdStr = metadata != null ? metadata.get("organization_id") : null;
-
-        Payment payment = new Payment();
-        if (orgIdStr != null) payment.setOrganizationId(Long.parseLong(orgIdStr));
-        payment.setAmount(amountRaw != null ? BigDecimal.valueOf(amountRaw.longValue()) : BigDecimal.ZERO);
-        payment.setCurrency("DZD");
-        payment.setStatus(Payment.PaymentStatus.CANCELED);
-        payment.setPaymentProvider("chargily");
-        payment.setPaymentProviderPaymentId(checkoutId);
-        payment.setDescription("Paiement Chargily annulé");
-        paymentRepository.save(payment);
-
-        log.info("Paiement Chargily annulé: checkoutId={}", checkoutId);
+        fulfillmentService.recordFailedOrCanceledPayment(
+                FailedPaymentCommand.builder()
+                        .provider(PROVIDER)
+                        .eventId(effectiveEventId)
+                        .eventType(eventType)
+                        .providerPaymentId(checkoutId)
+                        .organizationId(organizationId)
+                        .amount(amount)
+                        .currency(currency)
+                        .status(status)
+                        .description(description)
+                        .failureReason(failureReason)
+                        .build()
+        );
     }
 
     /**
      * Vérifie la signature HMAC-SHA256 du webhook Chargily.
-     * Utilise MessageDigest.isEqual() pour éviter les attaques de timing.
+     * Utilise webhookSecret s'il est renseigné, sinon secretKey (standard Chargily Pay v2).
      */
-    private boolean verifySignature(String payload, String receivedSignature) {
+    boolean verifySignature(String payload, String receivedSignature) {
         try {
+            String signingSecret = (config.getWebhookSecret() != null && !config.getWebhookSecret().isBlank())
+                    ? config.getWebhookSecret().trim()
+                    : config.getSecretKey();
+            if (signingSecret == null || signingSecret.isBlank() || receivedSignature == null) {
+                return false;
+            }
             Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(
-                    config.getSecretKey().getBytes(StandardCharsets.UTF_8),
-                    "HmacSHA256"));
+            mac.init(new SecretKeySpec(signingSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
             byte[] hash = mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
             String computed = HexFormat.of().formatHex(hash);
+            String normalizedReceived = receivedSignature.trim().toLowerCase(Locale.ROOT);
             return MessageDigest.isEqual(
                     computed.getBytes(StandardCharsets.UTF_8),
-                    receivedSignature.getBytes(StandardCharsets.UTF_8));
+                    normalizedReceived.getBytes(StandardCharsets.UTF_8));
         } catch (Exception e) {
             log.error("Erreur lors de la vérification de signature Chargily", e);
             return false;
         }
+    }
+
+    private Map<String, String> extractMetadata(Object raw) {
+        Map<String, String> result = new HashMap<>();
+        if (raw instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null) {
+                    result.put(String.valueOf(entry.getKey()), String.valueOf(entry.getValue()));
+                }
+            }
+        }
+        return result;
+    }
+
+    private BigDecimal parseAmount(Object rawAmount) {
+        if (rawAmount instanceof Number num) {
+            return BigDecimal.valueOf(num.doubleValue());
+        }
+        if (rawAmount instanceof String str && !str.isBlank()) {
+            try {
+                return new BigDecimal(str.trim());
+            } catch (NumberFormatException ignored) {
+                return BigDecimal.ZERO;
+            }
+        }
+        return BigDecimal.ZERO;
+    }
+
+    private BillingPeriod parseBillingPeriod(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return BillingPeriod.MONTHLY;
+        }
+        try {
+            return BillingPeriod.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            log.warn("billing_period inconnu '{}', repli MONTHLY", raw);
+            return BillingPeriod.MONTHLY;
+        }
+    }
+
+    private Long parseLongSafe(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(value.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private String asString(Object value) {
+        return value != null ? String.valueOf(value) : null;
     }
 }

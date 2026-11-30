@@ -77,6 +77,12 @@ public class Organization {
 
     @Column(name = "subscription_end_date", nullable = true)
     private LocalDate subscriptionEndDate; // Date de fin globale de l'abonnement payant (inclus, sans reconduction auto)
+
+    @Column(name = "expiration_reminder_7d_sent_for", nullable = true)
+    private LocalDate expirationReminder7dSentFor; // Date de fin d'abonnement pour laquelle le rappel J-7 a déjà été envoyé
+
+    @Column(name = "expiration_reminder_2d_sent_for", nullable = true)
+    private LocalDate expirationReminder2dSentFor; // Date de fin d'abonnement pour laquelle le rappel J-2 a déjà été envoyé
     
     @Column(name = "pending_monthly_plan_id", nullable = true)
     private Long pendingMonthlyPlanId; // Plan mensuel en attente (prendra effet à la fin du cycle en cours)

@@ -56,7 +56,7 @@ L'espace **Recherche** (`/recherche`) est organisé en 3 niveaux : catégorie �
   - Modes : **par code** et **par liste de codes** (collage ou import CSV, 200 codes max, export CSV — endpoint `POST /api/decode-p10/batch`, comptes connectés)
 - Les anciennes URL (`/recherche/search-position10`, `/recherche/search`, `/recherche/searchListLots`, `/recherche/batch-search`, `/recherche/decode-p10?mode=…`) redirigent vers les nouvelles
 - **Organisations et collaborateurs** : chaque organisation invite ses collaborateurs (un collaborateur appartient à une seule organisation), suivi de l'utilisation par organisation
-- **Plans tarifaires** : essai gratuit, plans mensuels avec quotas en crédits, paiement Chargily Pay (DZD)
+- **Plans tarifaires** : essai gratuit, forfaits **1 mois** et **1 an** (sans reconduction automatique) avec quotas en crédits, paiement en ligne **Chargily Pay (DZD)** & **Stripe (EUR)** + virement bancaire en parallèle, rappels automatiques **J−7 / J−2** avant échéance
 - **Facturation** : factures, historique, alertes de quota
 - **Authentification** OAuth2 / OpenID Connect via Keycloak (`auth.tarif.enclume-numerique.com`, realm `tci-realm`)
 
@@ -210,11 +210,14 @@ POSTGRES_PASSWORD
 KEYCLOAK_BACKEND_CLIENT_SECRET
 OPENAI_API_KEY          # ou ANTHROPIC_API_KEY
 CHARGILY_SECRET_KEY
-CHARGILY_WEBHOOK_SECRET
+CHARGILY_WEBHOOK_SECRET # optionnel (repli sur CHARGILY_SECRET_KEY)
+STRIPE_SECRET_KEY
+STRIPE_PUBLISHABLE_KEY
+STRIPE_WEBHOOK_SECRET
 SMTP_PASSWORD
 ```
 
-Activation par virement bancaire (en attente de Chargily / Stripe) :
+Activation par virement bancaire (disponible en parallèle ou en repli si les clés passerelles sont vides) :
 
 - `ACTIVATION_NOTIFICATION_EMAIL` (défaut `notifications@enclume-numerique.com`) : adresse destinataire des demandes structurées d'activation (1 mois / 1 an) avec bloc automatisable (`KEY=VALUE` + JSON + endpoints API).
 - Coordonnées bancaires optionnelles à afficher au client après soumission (`BANK_TRANSFER_DZ_ACCOUNT_HOLDER`, `BANK_TRANSFER_DZ_BANK_NAME`, `BANK_TRANSFER_DZ_RIB`, `BANK_TRANSFER_DZ_CCP`, `BANK_TRANSFER_DZ_INSTRUCTIONS` et `BANK_TRANSFER_EU_ACCOUNT_HOLDER`, `BANK_TRANSFER_EU_BANK_NAME`, `BANK_TRANSFER_EU_IBAN`, `BANK_TRANSFER_EU_BIC`, `BANK_TRANSFER_EU_INSTRUCTIONS`).
@@ -269,11 +272,11 @@ Le service account `backend-client` manque de rôles Keycloak :
 1. Keycloak Admin → realm `tci-realm` → **Clients** → `backend-client` → **Service Account Roles**
 2. Ajouter : `manage-users`, `view-users`, `query-users`
 
-### Webhook Chargily non reçu
+### Webhooks Chargily / Stripe non reçus
 
-- Vérifier que l'URL `https://votre-domaine.com/api/webhooks/chargily` est configurée dans le dashboard Chargily
-- Vérifier `CHARGILY_WEBHOOK_SECRET` dans `.env`
-- Consulter les logs : `docker compose logs -f backend | grep webhook`
+- Chargily (DZD) : vérifier `https://<FRONTEND_DOMAIN>/api/webhooks/chargily` dans le dashboard Chargily et `CHARGILY_SECRET_KEY` (plus `CHARGILY_WEBHOOK_SECRET` si distinct) dans `.env`
+- Stripe (EUR) : vérifier `https://<FRONTEND_DOMAIN>/api/webhooks/stripe` (événements `checkout.session.completed`, `checkout.session.expired`, `payment_intent.payment_failed`) et `STRIPE_WEBHOOK_SECRET` dans `.env`
+- Consulter les logs : `docker compose logs -f backend | grep -i webhook`
 
 ### Quota non décompté correctement
 

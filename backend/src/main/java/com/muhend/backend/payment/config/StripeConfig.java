@@ -25,11 +25,12 @@ public class StripeConfig {
     private String currency;
     
     /**
-     * Vérifie si Stripe est configuré.
+     * Vérifie si Stripe est entièrement configuré (clés API + secret de signature webhook).
      */
     public boolean isConfigured() {
-        return secretKey != null && !secretKey.isEmpty() 
-            && publishableKey != null && !publishableKey.isEmpty();
+        return secretKey != null && !secretKey.isBlank()
+            && publishableKey != null && !publishableKey.isBlank()
+            && webhookSecret != null && !webhookSecret.isBlank();
     }
 }
 

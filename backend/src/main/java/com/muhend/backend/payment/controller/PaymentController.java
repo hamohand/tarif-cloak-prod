@@ -3,6 +3,7 @@ package com.muhend.backend.payment.controller;
 import com.muhend.backend.organization.dto.OrganizationDto;
 import com.muhend.backend.organization.model.BillingPeriod;
 import com.muhend.backend.organization.service.OrganizationService;
+import com.muhend.backend.organization.service.PlanChangeService;
 import com.muhend.backend.payment.config.BankTransferConfig;
 import com.muhend.backend.payment.config.ChargilyConfig;
 import com.muhend.backend.payment.config.StripeConfig;
@@ -10,6 +11,7 @@ import com.muhend.backend.payment.dto.CheckoutSessionResponse;
 import com.muhend.backend.payment.dto.CreateCheckoutSessionRequest;
 import com.muhend.backend.payment.dto.PayInvoiceRequest;
 import com.muhend.backend.payment.dto.PaymentDto;
+import com.muhend.backend.payment.model.Payment;
 import com.muhend.backend.payment.service.ChargilyService;
 import com.muhend.backend.payment.service.PaymentService;
 import com.muhend.backend.payment.service.StripeService;
@@ -33,6 +35,8 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -44,7 +48,7 @@ import java.util.Map;
 @Slf4j
 @Tag(name = "Payments", description = "Gestion des paiements")
 public class PaymentController {
-    
+
     private final StripeService stripeService;
     private final ChargilyService chargilyService;
     private final PaymentService paymentService;
@@ -53,7 +57,8 @@ public class PaymentController {
     private final StripeConfig stripeConfig;
     private final ChargilyConfig chargilyConfig;
     private final BankTransferConfig bankTransferConfig;
-    
+    private final PlanChangeService planChangeService;
+
     @Value("${payment.provider:stripe}")
     private String paymentProvider = "stripe";
 
@@ -66,7 +71,8 @@ public class PaymentController {
             PricingPlanService pricingPlanService,
             StripeConfig stripeConfig,
             ChargilyConfig chargilyConfig,
-            BankTransferConfig bankTransferConfig) {
+            BankTransferConfig bankTransferConfig,
+            PlanChangeService planChangeService) {
         this.stripeService = stripeService;
         this.chargilyService = chargilyService;
         this.paymentService = paymentService;
@@ -75,6 +81,20 @@ public class PaymentController {
         this.stripeConfig = stripeConfig;
         this.chargilyConfig = chargilyConfig;
         this.bankTransferConfig = bankTransferConfig;
+        this.planChangeService = planChangeService;
+    }
+
+    public PaymentController(
+            StripeService stripeService,
+            ChargilyService chargilyService,
+            PaymentService paymentService,
+            OrganizationService organizationService,
+            PricingPlanService pricingPlanService,
+            StripeConfig stripeConfig,
+            ChargilyConfig chargilyConfig,
+            BankTransferConfig bankTransferConfig) {
+        this(stripeService, chargilyService, paymentService, organizationService,
+                pricingPlanService, stripeConfig, chargilyConfig, bankTransferConfig, null);
     }
 
     public PaymentController(
@@ -86,7 +106,7 @@ public class PaymentController {
             StripeConfig stripeConfig,
             ChargilyConfig chargilyConfig) {
         this(stripeService, chargilyService, paymentService, organizationService,
-                pricingPlanService, stripeConfig, chargilyConfig, new BankTransferConfig());
+                pricingPlanService, stripeConfig, chargilyConfig, new BankTransferConfig(), null);
     }
 
     @GetMapping("/providers-status")
@@ -142,15 +162,11 @@ public class PaymentController {
         }
         return paymentProvider != null ? paymentProvider : "stripe";
     }
-    
-    /**
-     * Récupère l'ID de l'utilisateur Keycloak depuis le contexte de sécurité.
-     */
+
     private String getCurrentUserId() {
         try {
             Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-            if (authentication != null && authentication.getPrincipal() instanceof Jwt) {
-                Jwt jwt = (Jwt) authentication.getPrincipal();
+            if (authentication != null && authentication.getPrincipal() instanceof Jwt jwt) {
                 return jwt.getClaimAsString("sub");
             }
         } catch (Exception e) {
@@ -158,15 +174,15 @@ public class PaymentController {
         }
         return null;
     }
-    
+
     /**
-     * Crée une session de checkout pour un plan tarifaire (Stripe ou Chargily selon le provider actif).
+     * Crée une session de checkout pour un plan tarifaire (Stripe ou Chargily selon la devise/marché).
      */
     @PostMapping("/checkout")
     @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Créer une session de checkout",
-            description = "Crée une session de checkout pour souscrire à un plan tarifaire (Stripe ou Chargily selon la configuration).",
+            description = "Crée une session de checkout pour souscrire à un plan tarifaire 1 mois ou 1 an (Stripe ou Chargily).",
             security = @SecurityRequirement(name = "bearerAuth")
     )
     public ResponseEntity<CheckoutSessionResponse> createCheckoutSession(
@@ -183,7 +199,8 @@ public class PaymentController {
             }
 
             String resolvedProvider = resolvePaymentProvider(organizationId, request.getPricingPlanId(), request.getInvoiceId());
-            log.info("Routage checkout: organizationId={}, planId={}, provider={}", organizationId, request.getPricingPlanId(), resolvedProvider);
+            log.info("Routage checkout: organizationId={}, planId={}, period={}, provider={}",
+                    organizationId, request.getPricingPlanId(), request.getBillingPeriod(), resolvedProvider);
 
             if (!isProviderConfigured(resolvedProvider)) {
                 BillingPeriod period = request.getBillingPeriod() != null
@@ -218,7 +235,7 @@ public class PaymentController {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage(), e);
         }
     }
-    
+
     /**
      * Récupère tous les paiements de l'organisation de l'utilisateur connecté.
      */
@@ -234,16 +251,16 @@ public class PaymentController {
         if (userId == null) {
             return ResponseEntity.badRequest().build();
         }
-        
+
         Long organizationId = organizationService.getOrganizationIdByUserId(userId);
         if (organizationId == null) {
             return ResponseEntity.ok(List.of());
         }
-        
+
         List<PaymentDto> payments = paymentService.getPaymentsByOrganization(organizationId);
         return ResponseEntity.ok(payments);
     }
-    
+
     /**
      * Récupère un paiement par son ID (pour l'utilisateur connecté).
      */
@@ -259,24 +276,115 @@ public class PaymentController {
         if (userId == null) {
             return ResponseEntity.badRequest().build();
         }
-        
+
         Long organizationId = organizationService.getOrganizationIdByUserId(userId);
         if (organizationId == null) {
             return ResponseEntity.notFound().build();
         }
-        
+
         PaymentDto payment = paymentService.getPaymentById(id);
-        
-        // Vérifier que le paiement appartient à l'organisation de l'utilisateur
         if (!payment.getOrganizationId().equals(organizationId)) {
-            return ResponseEntity.status(403).build();
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
-        
+
         return ResponseEntity.ok(payment);
     }
-    
+
     /**
-     * Récupère le statut d'une session de checkout Stripe (non disponible pour Chargily).
+     * Retourne l'état consolidé du dernier paiement et de l'abonnement actif de l'organisation
+     * pour la page de retour /payment/success (Chargily et Stripe).
+     */
+    @GetMapping("/confirmation-status")
+    @PreAuthorize("hasRole('ORGANIZATION')")
+    @Operation(
+            summary = "État de confirmation après paiement",
+            description = "Vérifie si le paiement et l'activation du forfait ont bien été enregistrés pour l'organisation.",
+            security = @SecurityRequirement(name = "bearerAuth")
+    )
+    public ResponseEntity<Map<String, Object>> getConfirmationStatus(
+            @RequestParam(value = "sessionId", required = false) String sessionId) {
+        String userId = getCurrentUserId();
+        if (userId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+
+        Long organizationId = organizationService.getOrganizationIdByUserId(userId);
+        if (organizationId == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        OrganizationDto org = organizationService.getOrganizationById(organizationId);
+        List<PaymentDto> orgPayments = paymentService.getPaymentsByOrganization(organizationId);
+
+        PaymentDto matchedPayment = null;
+        if (sessionId != null && !sessionId.isBlank()) {
+            matchedPayment = orgPayments.stream()
+                    .filter(p -> sessionId.equals(p.getPaymentProviderPaymentId()))
+                    .findFirst()
+                    .orElse(null);
+        }
+        if (matchedPayment == null && !orgPayments.isEmpty()) {
+            LocalDateTime cutoff = LocalDateTime.now().minusMinutes(15);
+            matchedPayment = orgPayments.stream()
+                    .filter(p -> p.getStatus() == Payment.PaymentStatus.SUCCEEDED)
+                    .filter(p -> p.getPaidAt() != null && p.getPaidAt().isAfter(cutoff))
+                    .findFirst()
+                    .orElse(orgPayments.stream()
+                            .filter(p -> p.getStatus() == Payment.PaymentStatus.SUCCEEDED)
+                            .findFirst()
+                            .orElse(null));
+        }
+
+        boolean paymentConfirmed;
+        if (sessionId != null && !sessionId.isBlank()) {
+            paymentConfirmed = matchedPayment != null
+                    && sessionId.equals(matchedPayment.getPaymentProviderPaymentId())
+                    && matchedPayment.getStatus() == Payment.PaymentStatus.SUCCEEDED;
+        } else {
+            LocalDateTime cutoff = LocalDateTime.now().minusMinutes(15);
+            boolean recentPayment = matchedPayment != null
+                    && matchedPayment.getStatus() == Payment.PaymentStatus.SUCCEEDED
+                    && matchedPayment.getPaidAt() != null
+                    && matchedPayment.getPaidAt().isAfter(cutoff);
+            boolean activePaidPlan = Boolean.TRUE.equals(org.getIsPaidPlan())
+                    && org.getSubscriptionEndDate() != null
+                    && !org.getSubscriptionEndDate().isBefore(java.time.LocalDate.now());
+            paymentConfirmed = recentPayment || activePaidPlan;
+        }
+
+        boolean canMakeRequests = planChangeService != null
+                && planChangeService.canOrganizationMakeRequests(organizationId);
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("organizationId", org.getId());
+        body.put("organizationName", org.getName());
+        body.put("pricingPlanId", org.getPricingPlanId());
+        body.put("pricingPlanName", org.getPricingPlanName());
+        body.put("billingPeriod", org.getBillingPeriod() != null ? org.getBillingPeriod().name() : null);
+        body.put("subscriptionStartDate", org.getSubscriptionStartDate());
+        body.put("subscriptionEndDate", org.getSubscriptionEndDate());
+        body.put("monthlyQuota", org.getMonthlyQuota());
+        body.put("canMakeRequests", canMakeRequests);
+        body.put("paymentConfirmed", paymentConfirmed);
+
+        if (matchedPayment != null) {
+            Map<String, Object> latest = new HashMap<>();
+            latest.put("id", matchedPayment.getId());
+            latest.put("provider", matchedPayment.getPaymentProvider());
+            latest.put("amount", matchedPayment.getAmount());
+            latest.put("currency", matchedPayment.getCurrency());
+            latest.put("status", matchedPayment.getStatus() != null ? matchedPayment.getStatus().name() : null);
+            latest.put("paidAt", matchedPayment.getPaidAt());
+            latest.put("invoiceId", matchedPayment.getInvoiceId());
+            latest.put("providerPaymentId", matchedPayment.getPaymentProviderPaymentId());
+            body.put("latestPayment", latest);
+        }
+
+        return ResponseEntity.ok(body);
+    }
+
+    /**
+     * Récupère le statut d'une session de checkout Stripe (vérifie l'appartenance à l'organisation).
      */
     @GetMapping("/checkout-session/{sessionId}")
     @PreAuthorize("hasRole('ORGANIZATION')")
@@ -287,10 +395,21 @@ public class PaymentController {
     )
     public ResponseEntity<Map<String, Object>> getCheckoutSessionStatus(@PathVariable String sessionId) {
         if (sessionId == null || !sessionId.startsWith("cs_")) {
-            return ResponseEntity.status(503).body(Map.of("error", "Session non gérée par Stripe (paiement Chargily ou identifiant invalide)"));
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(Map.of("error", "Session non gérée par Stripe (paiement Chargily ou identifiant invalide)"));
         }
         try {
+            String userId = getCurrentUserId();
+            Long organizationId = userId != null ? organizationService.getOrganizationIdByUserId(userId) : null;
+            if (organizationId == null) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            }
+
             Session session = stripeService.getCheckoutSession(sessionId);
+            String sessionOrgId = session.getMetadata() != null ? session.getMetadata().get("organization_id") : null;
+            if (sessionOrgId == null || !sessionOrgId.equals(organizationId.toString())) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            }
 
             Map<String, Object> response = Map.of(
                     "id", session.getId(),
@@ -307,7 +426,7 @@ public class PaymentController {
             return ResponseEntity.internalServerError().build();
         }
     }
-    
+
     /**
      * Crée une session de checkout pour payer une facture.
      */
@@ -315,7 +434,7 @@ public class PaymentController {
     @PreAuthorize("hasRole('ORGANIZATION')")
     @Operation(
             summary = "Payer une facture",
-            description = "Crée une session de checkout Stripe pour payer une facture spécifique.",
+            description = "Crée une session de checkout Stripe ou Chargily pour payer une facture spécifique.",
             security = @SecurityRequirement(name = "bearerAuth")
     )
     public ResponseEntity<CheckoutSessionResponse> payInvoice(
@@ -326,17 +445,17 @@ public class PaymentController {
             if (userId == null) {
                 return ResponseEntity.badRequest().build();
             }
-            
+
             Long organizationId = organizationService.getOrganizationIdByUserId(userId);
             if (organizationId == null) {
                 return ResponseEntity.badRequest().build();
             }
-            
-            String successUrl = request != null && request.getSuccessUrl() != null ? 
-                    request.getSuccessUrl() : null;
-            String cancelUrl = request != null && request.getCancelUrl() != null ? 
-                    request.getCancelUrl() : null;
-            
+
+            String successUrl = request != null && request.getSuccessUrl() != null
+                    ? request.getSuccessUrl() : null;
+            String cancelUrl = request != null && request.getCancelUrl() != null
+                    ? request.getCancelUrl() : null;
+
             String resolvedProvider = resolvePaymentProvider(organizationId, null, invoiceId);
             if (!isProviderConfigured(resolvedProvider)) {
                 String msg = "stripe".equals(resolvedProvider)
@@ -367,4 +486,3 @@ public class PaymentController {
         }
     }
 }
-

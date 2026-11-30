@@ -205,6 +205,10 @@ chargily:
 payment:
   provider: ${PAYMENT_PROVIDER:stripe}
 
+# URL de base du frontend pour les redirections checkout (Chargily / Stripe)
+app:
+  base-url: ${FRONTEND_URL:https://${FRONTEND_DOMAIN:tarif.enclume-numerique.com}}
+
 # ===================================================
 # CONFIGURATION CORS
 # ===================================================

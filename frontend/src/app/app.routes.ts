@@ -31,6 +31,8 @@ import { AccountDisabledComponent } from './features/account-disabled/account-di
 import { ChoosePlanComponent } from './features/choose-plan/choose-plan.component';
 import { AccessExpiredComponent } from './features/access-expired/access-expired.component';
 import { HelpComponent } from './features/help/help.component';
+import { PaymentSuccessComponent } from './features/payment/payment-success.component';
+import { PaymentCancelComponent } from './features/payment/payment-cancel.component';
 
 export const routes: Routes = [
   { path: '', component: HomeComponent },
@@ -43,6 +45,14 @@ export const routes: Routes = [
     path: 'choose-plan',
     component: ChoosePlanComponent,
     canActivate: [authGuard]
+  },
+  {
+    path: 'payment/success',
+    component: PaymentSuccessComponent
+  },
+  {
+    path: 'payment/cancel',
+    component: PaymentCancelComponent
   },
   {
     path: 'access-expired',

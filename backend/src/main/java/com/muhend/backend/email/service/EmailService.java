@@ -949,12 +949,12 @@ public class EmailService {
 
             String plainText = "Bonjour " + safeOrg + ",\n\n"
                     + "Votre plan tarifaire TCI a été activé avec succès.\n\n"
-                    + "Plan activé       : " + safePlan + "\n"
-                    + "Durée             : " + durationLabel + "\n"
-                    + "Période active    : du " + startStr + " au " + endStr + " inclus\n"
-                    + "Quota mensuel IA  : " + quotaStr + "\n"
+                    + "Plan activé             : " + safePlan + "\n"
+                    + "Durée                   : " + durationLabel + "\n"
+                    + "Période active          : du " + startStr + " au " + endStr + " inclus\n"
+                    + "Quota mensuel IA        : " + quotaStr + "\n"
                     + (paymentReference != null && !paymentReference.isBlank()
-                            ? "Référence virement : " + paymentReference + "\n" : "")
+                            ? "Référence de paiement   : " + paymentReference + "\n" : "")
                     + "\n" + annualNote + "\n\n"
                     + "Accéder à votre espace organisation :\n" + statsUrl;
 
@@ -965,14 +965,14 @@ public class EmailService {
                     + "<h2 style=\"margin:0;font-size:18px;\">Votre plan TCI est activé</h2></div>"
                     + "<div style=\"padding:22px 24px;\">"
                     + "<p>Bonjour <strong>" + HtmlUtils.htmlEscape(safeOrg) + "</strong>,</p>"
-                    + "<p>Nous confirmons l'activation de votre abonnement par virement bancaire :</p>"
+                    + "<p>Nous confirmons l'activation de votre abonnement TCI :</p>"
                     + "<table style=\"width:100%;border-collapse:collapse;font-size:14px;margin-bottom:16px;\">"
                     + rowHtml("Plan activé", "<strong>" + HtmlUtils.htmlEscape(safePlan) + "</strong>")
                     + rowHtml("Durée", HtmlUtils.htmlEscape(durationLabel))
                     + rowHtml("Période active", "<strong>du " + HtmlUtils.htmlEscape(startStr) + " au " + HtmlUtils.htmlEscape(endStr) + " inclus</strong>")
                     + rowHtml("Quota mensuel IA", HtmlUtils.htmlEscape(quotaStr))
                     + (paymentReference != null && !paymentReference.isBlank()
-                            ? rowHtml("Référence virement", HtmlUtils.htmlEscape(paymentReference)) : "")
+                            ? rowHtml("Référence de paiement", HtmlUtils.htmlEscape(paymentReference)) : "")
                     + "</table>"
                     + "<p style=\"font-size:13px;color:#4b5563;\">" + HtmlUtils.htmlEscape(annualNote) + "</p>"
                     + "<p style=\"margin:18px 0 0;\">"
@@ -988,6 +988,77 @@ public class EmailService {
         } catch (Exception e) {
             log.error("Erreur lors de l'envoi de l'email de confirmation d'activation à {}: {}",
                     toEmail, e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Envoie un email de rappel avant l'expiration d'un abonnement payant (J-7 ou J-2).
+     */
+    public void sendSubscriptionExpirationReminderEmail(
+            String toEmail,
+            String organizationName,
+            String planName,
+            BillingPeriod billingPeriod,
+            LocalDate endDate,
+            int daysRemaining) {
+        if (toEmail == null || toEmail.isBlank() || endDate == null) {
+            return;
+        }
+        try {
+            DateTimeFormatter fmt = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+            String safeOrg = notBlankOr(organizationName, "Votre organisation");
+            String safePlan = notBlankOr(planName, "Plan tarifaire TCI");
+            BillingPeriod period = billingPeriod != null ? billingPeriod : BillingPeriod.MONTHLY;
+            String durationLabel = period.getFrenchLabel();
+            String endStr = endDate.format(fmt);
+            String renewUrl = buildFrontendPath("/choose-plan");
+            String urgencyPrefix = daysRemaining <= 2
+                    ? "Expiration dans " + daysRemaining + " jours"
+                    : "Rappel d'échéance dans " + daysRemaining + " jours";
+
+            String subject = "[TCI] " + urgencyPrefix + " — Renouvellement de votre forfait " + safePlan;
+
+            String plainText = "Bonjour " + safeOrg + ",\n\n"
+                    + "Votre forfait TCI \"" + safePlan + "\" (" + durationLabel + ") arrive à échéance le "
+                    + endStr + " (dans " + daysRemaining + " jour(s)).\n\n"
+                    + "Conformément à votre formule sans reconduction automatique, les recherches assistées par IA "
+                    + "seront suspendues après cette date si vous ne renouvelez pas votre forfait.\n"
+                    + "Les outils de décodage par code et de comparaison DZ <-> UE restent gratuits et illimités.\n\n"
+                    + "Renouveler votre forfait pour 1 mois ou 1 an (CIB / Edahabia, Carte bancaire ou virement) :\n"
+                    + renewUrl;
+
+            String headerBg = daysRemaining <= 2 ? "#b45309" : "#1e3c72";
+            String html = "<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"UTF-8\"></head>"
+                    + "<body style=\"font-family:Arial,sans-serif;color:#1f2937;line-height:1.5;background:#f4f6f9;margin:0;padding:20px;\">"
+                    + "<div style=\"max-width:600px;margin:0 auto;background:#ffffff;border-radius:8px;overflow:hidden;border:1px solid #e5e7eb;\">"
+                    + "<div style=\"background:" + headerBg + ";color:#ffffff;padding:18px 24px;\">"
+                    + "<h2 style=\"margin:0;font-size:18px;\">" + HtmlUtils.htmlEscape(urgencyPrefix) + "</h2></div>"
+                    + "<div style=\"padding:22px 24px;\">"
+                    + "<p>Bonjour <strong>" + HtmlUtils.htmlEscape(safeOrg) + "</strong>,</p>"
+                    + "<p>Votre forfait TCI arrive bientôt à échéance :</p>"
+                    + "<table style=\"width:100%;border-collapse:collapse;font-size:14px;margin-bottom:16px;\">"
+                    + rowHtml("Forfait actif", "<strong>" + HtmlUtils.htmlEscape(safePlan) + "</strong>")
+                    + rowHtml("Formule", HtmlUtils.htmlEscape(durationLabel))
+                    + rowHtml("Date d'échéance", "<strong>" + HtmlUtils.htmlEscape(endStr) + "</strong> (dans " + daysRemaining + " jours)")
+                    + "</table>"
+                    + "<p style=\"font-size:13px;color:#4b5563;\">"
+                    + "Il n'y a <strong>aucune reconduction automatique</strong>. Après le " + HtmlUtils.htmlEscape(endStr)
+                    + ", les recherches assistées par IA seront suspendues jusqu'à votre renouvellement. "
+                    + "Le décodage officiel et le comparateur DZ ↔ UE restent accessibles gratuitement."
+                    + "</p>"
+                    + "<p style=\"margin:20px 0 0;\">"
+                    + "<a href=\"" + HtmlUtils.htmlEscape(renewUrl)
+                    + "\" style=\"display:inline-block;background:" + headerBg + ";color:#ffffff;text-decoration:none;padding:11px 20px;border-radius:6px;font-weight:bold;font-size:14px;\">"
+                    + "Renouveler mon forfait (1 mois ou 1 an)</a></p>"
+                    + "</div></div></body></html>";
+
+            MimeMessage message = createPreparedMessage(toEmail.trim(), subject, plainText, html, true);
+            mailSender.send(message);
+            log.info("Email rappel expiration J-{} envoyé à {} (plan={}, endDate={})",
+                    daysRemaining, toEmail, safePlan, endStr);
+        } catch (Exception e) {
+            log.error("Erreur lors de l'envoi du rappel d'expiration J-{} à {}: {}",
+                    daysRemaining, toEmail, e.getMessage(), e);
         }
     }
 

@@ -10,6 +10,7 @@ import com.muhend.backend.email.service.EmailService;
 import com.muhend.backend.auth.service.KeycloakAdminService;
 import com.muhend.backend.organization.dto.OrganizationDto;
 import com.muhend.backend.organization.dto.OrganizationUserDto;
+import com.muhend.backend.organization.model.BillingPeriod;
 import com.muhend.backend.organization.service.OrganizationService;
 import com.muhend.backend.organization.service.PlanChangeService;
 import com.muhend.backend.pricing.dto.PricingPlanDto;
@@ -1350,6 +1351,98 @@ public class InvoiceService {
         sendInvoiceNotificationEmail(invoiceDto, organization);
         
         return invoiceDto;
+    }
+
+    /**
+     * Génère et enregistre une facture locale acquittée (PAID) suite à un règlement en ligne
+     * (Chargily Pay ou Stripe) d'un forfait 1 mois ou 1 an.
+     */
+    @Transactional
+    public InvoiceDto generatePaidSubscriptionInvoice(
+            Long organizationId,
+            PricingPlanDto plan,
+            BillingPeriod billingPeriod,
+            LocalDate periodStart,
+            LocalDate periodEnd,
+            BigDecimal amount,
+            String paymentProvider,
+            String providerPaymentId,
+            String paymentIntentId,
+            Long paymentId) {
+        OrganizationDto organization = organizationService.getOrganizationById(organizationId);
+        if (organization == null) {
+            throw new IllegalArgumentException("Organisation non trouvée avec l'ID: " + organizationId);
+        }
+
+        LocalDate safeStart = periodStart != null ? periodStart : LocalDate.now();
+        LocalDate safeEnd = periodEnd != null
+                ? periodEnd
+                : (billingPeriod == BillingPeriod.ANNUAL ? safeStart.plusYears(1).minusDays(1) : safeStart.plusMonths(1).minusDays(1));
+        BillingPeriod effectivePeriod = billingPeriod != null ? billingPeriod : BillingPeriod.MONTHLY;
+        BigDecimal safeAmount = amount != null
+                ? amount.setScale(2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+
+        YearMonth yearMonth = YearMonth.from(safeStart);
+        String baseNumber = generateInvoiceNumber(organizationId, yearMonth.getYear(), yearMonth.getMonthValue()) + "-ONLINE";
+        String finalInvoiceNumber = baseNumber;
+        int suffix = 1;
+        while (invoiceRepository.findByInvoiceNumber(finalInvoiceNumber).isPresent()) {
+            finalInvoiceNumber = baseNumber + "-" + suffix++;
+        }
+
+        String planName = plan != null && plan.getName() != null ? plan.getName() : "Forfait TCI";
+        String currency = plan != null && plan.getCurrency() != null && !plan.getCurrency().isBlank()
+                ? plan.getCurrency().toUpperCase()
+                : ("chargily".equalsIgnoreCase(paymentProvider) ? "DZD" : "EUR");
+        String providerLabel = "chargily".equalsIgnoreCase(paymentProvider) ? "Chargily Pay (CIB / Edahabia)" : "Stripe";
+
+        Invoice invoice = new Invoice();
+        invoice.setOrganizationId(organizationId);
+        invoice.setOrganizationName(organization.getName());
+        invoice.setOrganizationEmail(organization.getEmail());
+        invoice.setInvoiceNumber(finalInvoiceNumber);
+        invoice.setPeriodStart(safeStart);
+        invoice.setPeriodEnd(safeEnd);
+        invoice.setTotalAmount(safeAmount);
+        invoice.setStatus(Invoice.InvoiceStatus.PAID);
+        invoice.setDueDate(safeStart);
+        invoice.setPaidAt(LocalDateTime.now());
+        invoice.setPaymentId(paymentId);
+        invoice.setPaymentProvider(paymentProvider);
+        invoice.setPaymentProviderInvoiceId(providerPaymentId);
+        invoice.setPaymentIntentId(paymentIntentId);
+        invoice.setNotes(String.format(
+                "Paiement en ligne (%s) — Forfait %s (%s) du %s au %s inclus — %.2f %s",
+                providerLabel,
+                planName,
+                effectivePeriod.getFrenchLabel(),
+                safeStart.format(DATE_FORMATTER),
+                safeEnd.format(DATE_FORMATTER),
+                safeAmount,
+                currency));
+
+        invoice = invoiceRepository.save(invoice);
+
+        InvoiceItem item = new InvoiceItem();
+        item.setInvoice(invoice);
+        item.setDescription(String.format(
+                "Abonnement %s — %s (du %s au %s inclus, %s)",
+                planName,
+                effectivePeriod.getFrenchLabel(),
+                safeStart.format(DATE_FORMATTER),
+                safeEnd.format(DATE_FORMATTER),
+                currency));
+        item.setQuantity(1);
+        item.setUnitPrice(safeAmount);
+        item.setTotalPrice(safeAmount);
+        item.setItemType(effectivePeriod == BillingPeriod.ANNUAL ? "ANNUAL_PLAN" : "MONTHLY_PLAN");
+        invoiceItemRepository.save(item);
+
+        log.info("Facture acquittée {} générée pour org {} ({} {} via {})",
+                finalInvoiceNumber, organizationId, safeAmount, currency, paymentProvider);
+
+        return toDto(invoice);
     }
 }
 

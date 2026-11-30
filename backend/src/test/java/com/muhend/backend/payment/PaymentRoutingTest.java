@@ -1,26 +1,39 @@
 package com.muhend.backend.payment;
 
 import com.muhend.backend.organization.dto.OrganizationDto;
+import com.muhend.backend.organization.model.BillingPeriod;
 import com.muhend.backend.organization.service.OrganizationService;
+import com.muhend.backend.organization.service.PlanChangeService;
+import com.muhend.backend.payment.config.BankTransferConfig;
 import com.muhend.backend.payment.config.ChargilyConfig;
 import com.muhend.backend.payment.config.StripeConfig;
 import com.muhend.backend.payment.controller.PaymentController;
 import com.muhend.backend.payment.dto.CheckoutSessionResponse;
 import com.muhend.backend.payment.dto.CreateCheckoutSessionRequest;
+import com.muhend.backend.payment.dto.PaymentDto;
+import com.muhend.backend.payment.model.Payment;
 import com.muhend.backend.payment.service.ChargilyService;
 import com.muhend.backend.payment.service.PaymentService;
 import com.muhend.backend.payment.service.StripeService;
 import com.muhend.backend.pricing.dto.PricingPlanDto;
 import com.muhend.backend.pricing.service.PricingPlanService;
+import com.stripe.model.checkout.Session;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -37,6 +50,7 @@ class PaymentRoutingTest {
     @Mock private PricingPlanService pricingPlanService;
     @Mock private StripeConfig stripeConfig;
     @Mock private ChargilyConfig chargilyConfig;
+    @Mock private PlanChangeService planChangeService;
 
     private PaymentController controller;
 
@@ -44,7 +58,7 @@ class PaymentRoutingTest {
     void setUp() {
         controller = new PaymentController(
                 stripeService, chargilyService, paymentService, organizationService,
-                pricingPlanService, stripeConfig, chargilyConfig);
+                pricingPlanService, stripeConfig, chargilyConfig, new BankTransferConfig(), planChangeService);
         Jwt jwt = Jwt.withTokenValue("tok").header("alg", "none").claim("sub", "kc-user-1").build();
         SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken(jwt, null));
     }
@@ -154,5 +168,55 @@ class PaymentRoutingTest {
         assertEquals("cs_inv", euResp.getBody().getSessionId());
         verify(chargilyService).createInvoiceCheckoutSession(1L, 50L, null, null);
         verify(stripeService).createInvoiceCheckoutSession(2L, 60L, null, null);
+    }
+
+    @Test
+    void getCheckoutSessionStatus_deniesAccessToOtherOrganizationSession() throws Exception {
+        Session foreignSession = new Session();
+        foreignSession.setId("cs_foreign");
+        foreignSession.setMetadata(Map.of("organization_id", "999"));
+
+        when(organizationService.getOrganizationIdByUserId("kc-user-1")).thenReturn(1L);
+        when(stripeService.getCheckoutSession("cs_foreign")).thenReturn(foreignSession);
+
+        var resp = controller.getCheckoutSessionStatus("cs_foreign");
+        assertEquals(HttpStatus.FORBIDDEN, resp.getStatusCode());
+    }
+
+    @Test
+    void getConfirmationStatus_returnsConfirmedWhenMatchingPaymentSucceeded() {
+        OrganizationDto org = new OrganizationDto();
+        org.setId(1L);
+        org.setName("Acme SARL");
+        org.setPricingPlanId(10L);
+        org.setPricingPlanName("Pro / Transit");
+        org.setBillingPeriod(BillingPeriod.ANNUAL);
+        org.setIsPaidPlan(true);
+        org.setSubscriptionStartDate(LocalDate.now());
+        org.setSubscriptionEndDate(LocalDate.now().plusYears(1).minusDays(1));
+        org.setMonthlyQuota(7500);
+
+        PaymentDto payment = new PaymentDto();
+        payment.setId(42L);
+        payment.setOrganizationId(1L);
+        payment.setPaymentProvider("stripe");
+        payment.setPaymentProviderPaymentId("cs_ok_1");
+        payment.setStatus(Payment.PaymentStatus.SUCCEEDED);
+        payment.setAmount(new BigDecimal("790.00"));
+        payment.setCurrency("EUR");
+        payment.setInvoiceId(101L);
+        payment.setPaidAt(LocalDateTime.now());
+
+        when(organizationService.getOrganizationIdByUserId("kc-user-1")).thenReturn(1L);
+        when(organizationService.getOrganizationById(1L)).thenReturn(org);
+        when(paymentService.getPaymentsByOrganization(1L)).thenReturn(List.of(payment));
+        when(planChangeService.canOrganizationMakeRequests(1L)).thenReturn(true);
+
+        var resp = controller.getConfirmationStatus("cs_ok_1");
+        assertEquals(HttpStatus.OK, resp.getStatusCode());
+        assertNotNull(resp.getBody());
+        assertEquals(Boolean.TRUE, resp.getBody().get("paymentConfirmed"));
+        assertEquals(Boolean.TRUE, resp.getBody().get("canMakeRequests"));
+        assertEquals("ANNUAL", resp.getBody().get("billingPeriod"));
     }
 }
