@@ -77,8 +77,8 @@ Retour utilisateur sur /payment/success (ou /payment/cancel en cas d'abandon)
   - Cible les organisations actives ayant un forfait payant arrivant à échéance dans **7 jours** ou **2 jours**.
   - Envoie un email `multipart/alternative` HTML + texte (`EmailService.sendSubscriptionExpirationReminderEmail`) avec lien direct vers `/choose-plan`.
   - Suivi idempotent dans les colonnes `organization.expiration_reminder_7d_sent_for` et `expiration_reminder_2d_sent_for` (`V47`).
-- **Factures** :
-  - Chaque paiement en ligne de forfait génère automatiquement une facture locale `PAID` (`INV-YYYYMM-ORG-ONLINE`, téléchargeable en PDF depuis `/organization/invoices`).
+- **Factures (`V48`)** :
+  - Chaque paiement en ligne de forfait génère automatiquement une facture locale `PAID` (`INV-YYYYMM-ORG-ONLINE`, téléchargeable en PDF depuis `/organization/invoices`) avec sa devise réelle (`DZD` → `DA`, `EUR` → `€`) et des colonnes monétaires dimensionnées pour les forfaits DZD (`NUMERIC(16,6)` / `NUMERIC(14,2)`).
   - Les factures `PENDING` ou `OVERDUE` peuvent être réglées en ligne depuis `/organization/invoices/:id`.
 
 ---

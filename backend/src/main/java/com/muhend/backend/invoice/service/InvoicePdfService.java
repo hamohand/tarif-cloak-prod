@@ -182,6 +182,7 @@ public class InvoicePdfService {
                 .setTextAlignment(TextAlignment.RIGHT)
                 .add(new Paragraph("Total")));
         
+        String currency = invoice.getCurrency();
         // Lignes de facture
         for (InvoiceItemDto item : invoice.getItems()) {
             itemsTable.addCell(new Cell().add(new Paragraph(item.getDescription())));
@@ -190,10 +191,10 @@ public class InvoicePdfService {
                     .add(new Paragraph(String.valueOf(item.getQuantity()))));
             itemsTable.addCell(new Cell()
                     .setTextAlignment(TextAlignment.RIGHT)
-                    .add(new Paragraph(formatCurrency(item.getUnitPrice()))));
+                    .add(new Paragraph(formatCurrency(item.getUnitPrice(), currency))));
             itemsTable.addCell(new Cell()
                     .setTextAlignment(TextAlignment.RIGHT)
-                    .add(new Paragraph(formatCurrency(item.getTotalPrice()))));
+                    .add(new Paragraph(formatCurrency(item.getTotalPrice(), currency))));
         }
         
         document.add(itemsTable);
@@ -208,6 +209,7 @@ public class InvoicePdfService {
                 .setHorizontalAlignment(HorizontalAlignment.RIGHT)
                 .setMarginBottom(20);
         
+        String currency = invoice.getCurrency();
         totalTable.addCell(new Cell()
                 .setBorder(Border.NO_BORDER)
                 .setTextAlignment(TextAlignment.RIGHT)
@@ -217,7 +219,7 @@ public class InvoicePdfService {
                 .setBorder(Border.NO_BORDER)
                 .setTextAlignment(TextAlignment.RIGHT)
                 .setBold()
-                .add(new Paragraph(formatCurrency(invoice.getTotalAmount()))));
+                .add(new Paragraph(formatCurrency(invoice.getTotalAmount(), currency))));
         
         // TVA (si applicable, pour l'instant 0%)
         totalTable.addCell(new Cell()
@@ -227,7 +229,7 @@ public class InvoicePdfService {
         totalTable.addCell(new Cell()
                 .setBorder(Border.NO_BORDER)
                 .setTextAlignment(TextAlignment.RIGHT)
-                .add(new Paragraph(formatCurrency(BigDecimal.ZERO))));
+                .add(new Paragraph(formatCurrency(BigDecimal.ZERO, currency))));
         
         totalTable.addCell(new Cell()
                 .setBorder(Border.NO_BORDER)
@@ -240,7 +242,7 @@ public class InvoicePdfService {
                 .setTextAlignment(TextAlignment.RIGHT)
                 .setBold()
                 .setFontSize(14)
-                .add(new Paragraph(formatCurrency(invoice.getTotalAmount()))));
+                .add(new Paragraph(formatCurrency(invoice.getTotalAmount(), currency))));
         
         document.add(totalTable);
     }
@@ -265,7 +267,7 @@ public class InvoicePdfService {
      */
     private void addFooter(Document document) {
         Paragraph footer = new Paragraph(
-                "Merci de votre confiance. Pour toute question, contactez-nous à support@example.com")
+                "Merci de votre confiance. Intradia — Enclume Numérique (contact@enclume-numerique.com)")
                 .setFontSize(10)
                 .setTextAlignment(TextAlignment.CENTER)
                 .setMarginTop(30)
@@ -287,13 +289,15 @@ public class InvoicePdfService {
     }
     
     /**
-     * Formate un montant en devise.
+     * Formate un montant dans la devise de la facture (DA pour DZD, € pour EUR).
      */
-    private String formatCurrency(BigDecimal amount) {
+    private String formatCurrency(BigDecimal amount, String currency) {
+        boolean isDzd = "DZD".equalsIgnoreCase(currency);
+        String symbol = isDzd ? "DA" : "€";
         if (amount == null) {
-            return "0,00 €";
+            return "0,00 " + symbol;
         }
-        return String.format("%.2f €", amount.doubleValue()).replace(".", ",");
+        return String.format(java.util.Locale.FRANCE, "%,.2f %s", amount.doubleValue(), symbol);
     }
 }
 

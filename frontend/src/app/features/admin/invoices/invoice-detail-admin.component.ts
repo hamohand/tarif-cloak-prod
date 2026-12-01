@@ -552,10 +552,7 @@ export class InvoiceDetailAdminComponent implements OnInit {
   }
 
   formatCurrency(amount: number): string {
-    return new Intl.NumberFormat('fr-FR', {
-      style: 'currency',
-      currency: 'EUR'
-    }).format(amount);
+    return this.invoiceService.formatAmount(amount, this.invoice?.currency);
   }
 
   formatNumber(value: number): string {

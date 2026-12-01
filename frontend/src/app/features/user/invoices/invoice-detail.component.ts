@@ -608,10 +608,8 @@ export class InvoiceDetailComponent implements OnInit {
   }
 
   formatCurrency(amount: number): string {
-    return new Intl.NumberFormat('fr-FR', {
-      style: 'currency',
-      currency: 'EUR'
-    }).format(amount);
+    const currency = this.invoice?.currency || (this.isDzMarket ? 'DZD' : 'EUR');
+    return this.invoiceService.formatAmount(amount, currency);
   }
 
   formatNumber(value: number): string {

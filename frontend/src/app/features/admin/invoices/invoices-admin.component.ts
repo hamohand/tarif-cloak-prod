@@ -172,7 +172,7 @@ import { NotificationService } from '../../../core/services/notification.service
                     {{ formatDate(invoice.periodStart) }} - {{ formatDate(invoice.periodEnd) }}
                   </td>
                   <td>
-                    <strong>{{ formatCurrency(invoice.totalAmount) }}</strong>
+                    <strong>{{ formatCurrency(invoice.totalAmount, invoice.currency) }}</strong>
                   </td>
                   <td>
                     <select [(ngModel)]="invoice.status" (change)="updateStatus(invoice)"
@@ -888,11 +888,8 @@ export class InvoicesAdminComponent implements OnInit {
     return date.toLocaleString('fr-FR');
   }
 
-  formatCurrency(amount: number): string {
-    return new Intl.NumberFormat('fr-FR', {
-      style: 'currency',
-      currency: 'EUR'
-    }).format(amount);
+  formatCurrency(amount: number, currency?: string | null): string {
+    return this.invoiceService.formatAmount(amount, currency);
   }
 
   getStartIndex(): number {

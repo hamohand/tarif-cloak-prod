@@ -42,8 +42,11 @@ public class Invoice {
     @Column(name = "period_end", nullable = false)
     private LocalDate periodEnd;
     
-    @Column(name = "total_amount", nullable = false, precision = 10, scale = 2)
+    @Column(name = "total_amount", nullable = false, precision = 14, scale = 2)
     private BigDecimal totalAmount;
+    
+    @Column(name = "currency", length = 3)
+    private String currency;
     
     @Column(name = "status", nullable = false, length = 20)
     @Enumerated(EnumType.STRING)

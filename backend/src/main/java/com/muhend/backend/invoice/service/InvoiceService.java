@@ -519,6 +519,19 @@ public class InvoiceService {
         return toDto(invoice);
     }
     
+    private String resolveInvoiceCurrency(Invoice invoice) {
+        if (invoice.getCurrency() != null && !invoice.getCurrency().isBlank()) {
+            return invoice.getCurrency().trim().toUpperCase();
+        }
+        if ("chargily".equalsIgnoreCase(invoice.getPaymentProvider())) {
+            return "DZD";
+        }
+        if (invoice.getNotes() != null && invoice.getNotes().contains(" DZD")) {
+            return "DZD";
+        }
+        return "EUR";
+    }
+
     /**
      * Convertit une Invoice en DTO.
      */
@@ -532,6 +545,8 @@ public class InvoiceService {
         dto.setPeriodStart(invoice.getPeriodStart());
         dto.setPeriodEnd(invoice.getPeriodEnd());
         dto.setTotalAmount(invoice.getTotalAmount());
+        dto.setCurrency(resolveInvoiceCurrency(invoice));
+        dto.setPaymentProvider(invoice.getPaymentProvider());
         dto.setStatus(invoice.getStatus());
         dto.setCreatedAt(invoice.getCreatedAt());
         dto.setDueDate(invoice.getDueDate());
@@ -1405,6 +1420,7 @@ public class InvoiceService {
         invoice.setPeriodStart(safeStart);
         invoice.setPeriodEnd(safeEnd);
         invoice.setTotalAmount(safeAmount);
+        invoice.setCurrency(currency);
         invoice.setStatus(Invoice.InvoiceStatus.PAID);
         invoice.setDueDate(safeStart);
         invoice.setPaidAt(LocalDateTime.now());

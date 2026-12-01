@@ -12,6 +12,8 @@ export interface Invoice {
   periodStart: string;
   periodEnd: string;
   totalAmount: number;
+  currency?: string;
+  paymentProvider?: string | null;
   status: 'DRAFT' | 'PENDING' | 'PAID' | 'OVERDUE' | 'CANCELLED';
   createdAt: string;
   dueDate: string;
@@ -174,6 +176,20 @@ export class InvoiceService {
     link.click();
     document.body.removeChild(link);
     window.URL.revokeObjectURL(url);
+  }
+
+  /**
+   * Formate un montant dans la devise de la facture (DA pour DZD, € pour EUR).
+   */
+  formatAmount(amount: number, currency?: string | null): string {
+    const safeAmount = amount ?? 0;
+    if ((currency || '').toUpperCase() === 'DZD') {
+      return `${new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(safeAmount)} DA`;
+    }
+    return new Intl.NumberFormat('fr-FR', {
+      style: 'currency',
+      currency: 'EUR'
+    }).format(safeAmount);
   }
 
   /**

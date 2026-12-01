@@ -26,6 +26,8 @@ public class InvoiceDto {
     private LocalDate periodStart;
     private LocalDate periodEnd;
     private BigDecimal totalAmount;
+    private String currency;
+    private String paymentProvider;
     private Invoice.InvoiceStatus status;
     private LocalDateTime createdAt;
     private LocalDate dueDate;

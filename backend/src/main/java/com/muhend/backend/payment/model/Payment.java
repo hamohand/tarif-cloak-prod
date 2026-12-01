@@ -32,7 +32,7 @@ public class Payment {
     @Column(name = "invoice_id")
     private Long invoiceId; // Null pour les paiements d'abonnement récurrent
     
-    @Column(name = "amount", nullable = false, precision = 10, scale = 2)
+    @Column(name = "amount", nullable = false, precision = 14, scale = 2)
     private BigDecimal amount;
     
     @Column(name = "currency", nullable = false, length = 3)
